@@ -7,7 +7,7 @@ import { eachLine, errTail, withStderr } from './claude.ts'
 import { isObject, isResult, MAX_ACTIVITY, resolveCommand, short } from './generic.ts'
 import { resultSchema } from './prompts.ts'
 import { WindlassError } from './types.ts'
-import type { Agent, RunReport } from './types.ts'
+import type { Agent, Helper, RunReport, Step } from './types.ts'
 
 const AUTH_FAILED = /unauthorized|\(401\)|not (?:logged|signed) in|(?:log|sign) ?out and sign in|token could not be refreshed|please (?:log|sign) ?in|(?:invalid|incorrect) api key/i
 const USAGE_LIMIT = /usage limit|rate[ _-]?limit|too many requests|\b429\b|insufficient_quota|quota (?:exceeded|exhausted)|exceeded your (?:current )?quota/i
@@ -109,6 +109,25 @@ function read(logPath: string, alive = false): RunReport {
   return !events || turnFailed ? withStderr(report, errTail(logPath), AUTH_FAILED, USAGE_LIMIT) : report
 }
 
+function follow(): { steps(event: any): Step[]; helpers(): Helper[] } {
+  const running = new Map<string, Helper>()
+  return {
+    helpers: () => [...running.values()],
+    steps({ type, item }) {
+      if (!isObject(item)) return []
+      if (type === 'item.started' && item.type === 'command_execution') running.set(item.id, { name: short(item.command), kind: 'running', since: null })
+      if (type !== 'item.completed') return []
+      running.delete(item.id)
+      const step = (kind: Step['kind'], text: unknown): Step => ({ kind, text: typeof text === 'string' ? text : '', at: null, who: null })
+      if (item.type === 'reasoning') return [step('thinks', item.text)]
+      if (item.type === 'command_execution') return [step('does', `$ ${item.command}`), step(item.exit_code ? 'error' : 'output', item.aggregated_output)]
+      if (item.type !== 'agent_message') return [step('does', describe(item))]
+      const said = parseJson(item.text)
+      return [isResult(said) ? step('does', `reported ${said.status}: ${said.summary}`) : step('says', item.text)]
+    },
+  }
+}
+
 export const codex: Agent = {
   name: 'codex',
   launch(o) {
@@ -136,6 +155,7 @@ export const codex: Agent = {
     return { command: program.command, args, env: o.env, stdin: o.prompt }
   },
   read,
+  follow,
   endEvent: true,
   // its sandbox denies every write to .git
   commits: false,

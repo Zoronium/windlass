@@ -39,6 +39,7 @@ test('launches headless claude with the prompt on stdin only', () => {
   assert.equal(flag(l.args, '--output-format'), 'stream-json')
   assert.equal(flag(l.args, '--model'), 'sonnet')
   assert.equal(flag(l.args, '--permission-mode'), 'auto')
+  assert.deepEqual(JSON.parse(flag(l.args, '--settings')!), { showThinkingSummaries: true })
   assert.equal(flag(l.args, '--session-id'), 'sid-1')
   assert.equal(flag(l.args, '--max-budget-usd'), '10')
   assert.equal(flag(l.args, '--setting-sources'), 'project,local')
@@ -106,7 +107,7 @@ test('WINDLASS_CLAUDE overrides the command; scripts run under node', () => {
 
 test('a parent Claude session does not leak into the worker', () => {
   const env = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'x', CLAUDE_CONFIG_DIR: 'keep' }
-  assert.deepEqual(launch({ env }).env, { CLAUDE_CONFIG_DIR: 'keep' })
+  assert.deepEqual(launch({ env }).env, { CLAUDE_CONFIG_DIR: 'keep', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1' })
   assert.equal(env.CLAUDECODE, '1')
 })
 

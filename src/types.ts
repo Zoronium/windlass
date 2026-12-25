@@ -172,6 +172,17 @@ export interface RunReport {
   activity: string[]
 }
 
+/** One thing a worker said, did or got back, in full. */
+export interface Step {
+  kind: 'says' | 'thinks' | 'does' | 'output' | 'error'
+  text: string
+  at: number | null
+  /** The helper agent it belongs to; null = the worker itself. */
+  who: string | null
+}
+/** Something going on in the worker right now. */
+export interface Helper { name: string; kind: 'helper' | 'running' | 'thinking'; since: number | null }
+
 /** One coding agent CLI. Everything a vendor does differently lives behind this. */
 export interface Agent {
   name: string
@@ -184,6 +195,8 @@ export interface Agent {
   }): Launch
   /** Also considers err.txt beside the log, where some CLIs report why they could not start. */
   read(logPath: string, alive?: boolean): RunReport
+  /** Reads the log event by event for the live screen, remembering what it needs in between. */
+  follow?(): { steps(event: any): Step[]; helpers(): Helper[] }
   /** true = the log has an explicit end event, so a result means the run is over. Otherwise only a dead process does. */
   endEvent?: boolean
   reportsUsage?: boolean

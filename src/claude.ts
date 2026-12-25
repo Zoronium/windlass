@@ -3,7 +3,7 @@ import { sessionId, CREDITS } from './safety.ts'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resultSchema } from './prompts.ts'
-import type { Launch, Project, RunReport, Task } from './types.ts'
+import type { Helper, Launch, Project, RunReport, Step, Task } from './types.ts'
 
 // Set by a parent Claude session; a worker that inherits them thinks it is part of that session.
 const PARENT_ENV = [
@@ -22,11 +22,15 @@ export function workerLaunch(o: {
   const denied = scout ? [...DENIED, 'git commit'] : DENIED
   const env = { ...o.env }
   for (const key of PARENT_ENV) delete env[key]
+  // Puts what helper agents say in the log. A variable, because older versions would refuse the flag.
+  env.CLAUDE_CODE_FORWARD_SUBAGENT_TEXT = '1'
 
   const args = [
     '-p', '--output-format', 'stream-json', '--verbose',
     ...(o.model ? ['--model', o.model] : []),
     '--permission-mode', 'auto',
+    // without it the log holds almost none of the worker's thinking
+    '--settings', '{"showThinkingSummaries":true}',
     '--json-schema', JSON.stringify(resultSchema),
     o.resume ? '--resume' : '--session-id', o.sessionId,
     ...(o.budgetUsd > 0 ? ['--max-budget-usd', String(o.budgetUsd)] : []),
@@ -268,4 +272,72 @@ export function readRun(logPath: string, alive = false): RunReport {
   }
   // a run that finished its turn was signed in, whatever stderr holds
   return errored ? explain() : report
+}
+
+const marked = (mark: string, v: unknown) => text(v).split('\n').map((l) => `${mark} ${l}`).join('\n')
+
+/** A tool call in full, where describe() is one line. */
+function inFull(name: string, input: any, cwd: string): string {
+  const file = relative(input.file_path ?? input.notebook_path, cwd)
+  switch (name) {
+    case 'Bash':
+    // Workers often start by going to their own folder, which would fill the line.
+    case 'PowerShell': return `${input.description ? `${text(input.description)}\n` : ''}$ ${text(input.command).replace(/^\s*cd ["']?[^\s"']*[\\/]wt[\\/][^\s"';&]*["']?\s*(;|&&|\n)\s*/, '')}`
+    case 'Edit': return `edited ${file}\n${marked('-', input.old_string)}\n${marked('+', input.new_string)}`
+    case 'Write': return `wrote ${file}\n${text(input.content)}`
+    case 'Agent':
+    case 'Task': return `asked a helper: ${text(input.description)}\n${text(input.prompt)}`
+    case 'StructuredOutput': return `reported ${text(input.status)}: ${text(input.summary)}`
+    case 'Read':
+    case 'NotebookEdit':
+    case 'Grep':
+    case 'Glob': return describe({ type: 'tool_use', name, input }, cwd)
+    default: return `used ${name} ${JSON.stringify(input)}`
+  }
+}
+
+/** The worker's log as steps, with its helper agents told apart by the call that started them. */
+export function follow(): { steps(event: any): Step[]; helpers(): Helper[] } {
+  const running = new Map<string, Helper>()
+  const names = new Map<string, string>()
+  const unanswered = new Set<string>() // calls whose reply says nothing to a person
+  let cwd = ''
+  let thinking = 0 // tokens so far, while a thought is still going
+  return {
+    helpers: () => [...(thinking ? [{ name: `about ${thinking} tokens so far`, kind: 'thinking' as const, since: null }] : []), ...running.values()],
+    steps(event) {
+      const at = Date.parse(event.timestamp ?? event.written_at) || null
+      if (event.type === 'system') {
+        if (event.subtype === 'init') cwd = text(event.cwd)
+        else if (event.subtype === 'task_started') running.set(event.task_id, { name: short(event.description), kind: event.task_type === 'local_agent' ? 'helper' : 'running', since: at })
+        else if (event.subtype === 'thinking_tokens') thinking = Number(event.estimated_tokens) || 0
+        else if (event.subtype === 'task_notification') running.delete(event.task_id)
+        return []
+      }
+      if (!event.parent_tool_use_id) thinking = 0
+      const blocks = event.message?.content
+      if (!Array.isArray(blocks) || (event.type !== 'assistant' && event.type !== 'user')) return []
+      const who = event.parent_tool_use_id ? names.get(event.parent_tool_use_id) ?? (short(event.task_description) || 'helper') : null
+      const step = (kind: Step['kind'], said: unknown): Step => ({ kind, text: text(said), at, who })
+      return blocks.flatMap((b: any): Step[] => {
+        if (b?.type === 'tool_result') {
+          if (unanswered.delete(b.tool_use_id)) return []
+          const parts = Array.isArray(b.content) ? b.content : [{ type: 'text', text: b.content }]
+          return [step(b.is_error ? 'error' : 'output', parts.map((p: any) => (p?.type === 'image' ? '[a picture]' : text(p?.text))).join('\n'))]
+        }
+        if (event.type === 'user') return [] // the prompts windlass and the worker wrote
+        if (b?.type === 'text') return [step('says', b.text)]
+        if (b?.type === 'thinking') {
+          const seconds = Math.round(event.thinking_duration_ms / 1000)
+          return [step('thinks', text(b.thinking).trim() || (seconds >= 3 ? `thought for ${seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`}` : ''))]
+        }
+        if (b?.type !== 'tool_use') return []
+        const input = b.input ?? {}
+        const name = text(b.name)
+        if (name === 'Agent' || name === 'Task') names.set(b.id, short(input.description) || 'helper')
+        if (['Agent', 'Task', 'SubagentHandback', 'StructuredOutput'].includes(name)) unanswered.add(b.id)
+        return [name === 'SubagentHandback' ? step('says', input.message) : step('does', inFull(name, input, cwd))]
+      })
+    },
+  }
 }

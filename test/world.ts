@@ -79,7 +79,8 @@ export function world(t: TestContext, project: Partial<Project> = {}, files: Rec
     tick: () => tick(store, ctx),
     /** Ticks until `done`, waiting for workers to exit in between so ticks stay cheap. */
     async until(done: () => boolean, label: string): Promise<void> {
-      for (const end = Date.now() + 90_000; ;) {
+      // Alone these take under 30 s; with the whole file at once on a busy PC, several times that.
+      for (const end = Date.now() + 240_000; ;) {
         await w.tick()
         if (done()) return
         if (Date.now() > end) {

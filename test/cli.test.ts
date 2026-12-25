@@ -275,7 +275,7 @@ describe('windlass cli', { concurrency: 8 }, () => {
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
       encoding: 'utf8', timeout: 20_000, env: { ...process.env, WINDLASS_HOME: store.home, WINDLASS_NO_SUPERVISOR: '1', LIVE_TOKEN: 'live-secret-value', NO_COLOR: '1' },
     })
-    assert.match(out, /│ ran echo \[hidden LIVE_TOKEN\]\s+done/)
+    assert.match(out, /▸ \$ echo \[hidden LIVE_TOKEN\]\s+done/)
     assert.doesNotMatch(out, /live-secret-value|\x1b\]0;|evil/)
   })
 

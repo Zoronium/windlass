@@ -1,14 +1,14 @@
 // Which agent a model spec means: claude, codex, the presets, and whatever <home>/agents.json adds.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readRun, workerLaunch } from './claude.ts'
+import { follow, readRun, workerLaunch } from './claude.ts'
 import { codex } from './codex.ts'
 import { genericAgent, isObject, resolveCommand } from './generic.ts'
 import type { GenericSpec } from './generic.ts'
 import { WindlassError } from './types.ts'
 import type { Agent } from './types.ts'
 
-const claude: Agent = { name: 'claude', launch: workerLaunch, read: readRun, endEvent: true, reportsUsage: true, signIn: 'claude' }
+const claude: Agent = { name: 'claude', launch: workerLaunch, read: readRun, follow, endEvent: true, reportsUsage: true, signIn: 'claude' }
 
 const BUILT_IN = [
   { agent: claude, env: 'WINDLASS_CLAUDE', note: 'Claude Code' },
