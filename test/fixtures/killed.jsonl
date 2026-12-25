@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","cwd":"C:\\work\\repo","model":"claude-sonnet-5-6","permissionMode":"auto","claude_code_version":"2.1.358","session_id":"00000000-0000-4000-8000-000000000002"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_03","name":"Bash","input":{"command":"echo 1 > one.txt","description":"Create one.txt containing 1"}}]},"session_id":"00000000-0000-4000-8000-000000000002"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1798213800,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.04,"resetsAt":1798213800,"status":"allowed"},"seven_day":{"utilization":0.23,"resetsAt":1798520400,"status":"allowed"}},"usageScopes":{"others":{}}},"session_id":"00000000-0000-4000-8000-000000000002"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_03","content":"(trimmed)"}]},"session_id":"00000000-0000-4000-8000-000000000002"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_04","name":"Bash","input":{"command":"sleep 12","description":"Sleep for 12 seconds"}}]},"session_id":"00000000-0000-4000-8000-000000000002"}
+{"type":"assistant","message":{"role":"assi

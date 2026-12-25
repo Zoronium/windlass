@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": ["Bash(node bin/windlass.mjs *)", "PowerShell(node bin/windlass.mjs *)"],
+    "ask": [
+      "Bash(node bin/windlass.mjs discard *)", "PowerShell(node bin/windlass.mjs discard *)",
+      "Bash(node bin/windlass.mjs land *)", "PowerShell(node bin/windlass.mjs land *)",
+      "Bash(node bin/windlass.mjs project add *)", "PowerShell(node bin/windlass.mjs project add *)",
+      "Bash(node bin/windlass.mjs project set *)", "PowerShell(node bin/windlass.mjs project set *)",
+      "Bash(node bin/windlass.mjs project remove *)", "PowerShell(node bin/windlass.mjs project remove *)",
+      "Bash(node bin/windlass.mjs set *)", "PowerShell(node bin/windlass.mjs set *)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "node bin/windlass.mjs hello", "timeout": 30 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node bin/windlass.mjs guard", "timeout": 15 }] }]
+  }
+}
