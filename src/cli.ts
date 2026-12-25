@@ -18,7 +18,7 @@ import { DEFAULTS, OTHER_WINDOWS_CEILING, WindlassError } from './types.ts'
 import type { Delivery, Kind, News, NewTask, Project, RunReport, Settings, State, Task } from './types.ts'
 import { followLog } from './transcript.ts'
 import { watch } from './watch.ts'
-import type { Row, View } from './watch.ts'
+import type { Log, Row, View } from './watch.ts'
 
 const CLI = 'node bin/windlass.mjs'
 
@@ -600,8 +600,8 @@ const HINTS: Partial<Record<State, string>> = {
   reported: 'Ask your first mate for the report.',
 }
 
-/** The log being followed for the live screen: that of the chosen task's latest run. */
-let following: { runId: number; read: ReturnType<typeof followLog> } | null = null
+/** The logs being followed for the live screen, by run. */
+const following = new Map<number, ReturnType<typeof followLog>>()
 
 /** Everything the live screen shows. `chosen` is the task the captain picked, if any. */
 async function screen(store: Store, chosen: string | null): Promise<View> {
@@ -621,10 +621,19 @@ async function screen(store: Store, chosen: string | null): Promise<View> {
   ]
   const selected = rows.find((r) => r.id === chosen)?.id ?? rows[0]?.id ?? null
   const task = selected ? store.task(selected) : null
-  const run = task && store.lastRun(task.id)
   const words = task?.state === 'asking' ? task.question : task?.state === 'ready' ? task.summary : null
-  if (run && following?.runId !== run.id) following = { runId: run.id, read: followLog(agentFor(task!.model, store.home), run.logPath) }
-  const seen = run ? following!.read(run.endedAt === null) : { steps: [], helpers: [] }
+
+  const logs = new Map<string, Log>()
+  const used = new Set<number>()
+  for (const t of new Set([...active, ...(task ? [task] : [])])) {
+    const run = store.lastRun(t.id)
+    if (!run || logs.has(t.id)) continue
+    used.add(run.id)
+    if (!following.has(run.id)) following.set(run.id, followLog(agentFor(t.model, store.home), run.logPath))
+    const { steps, helpers } = following.get(run.id)!(run.endedAt === null)
+    logs.set(t.id, { steps, helpers: helpers.map((h) => ({ name: h.name, kind: h.kind, note: h.since ? elapsed(h.since) : '' })) })
+  }
+  for (const id of following.keys()) if (!used.has(id)) following.delete(id)
 
   const held = [
     ...(store.fact('paused') ? ['Everything is paused. Tell your first mate "resume".'] : []),
@@ -647,8 +656,7 @@ async function screen(store: Store, chosen: string | null): Promise<View> {
     freeMB: free, lowMemory: free - settings.workerMB < settings.reserveMB,
     workers: active.filter((t) => t.state === 'working').length, maxWorkers: settings.maxWorkers, cost: `${money(store.totalCost())} (estimate)`,
     hint: rows.find((r) => r.id === selected)?.group === 'needs' ? HINTS[task!.state] ?? null : null,
-    words: words ? redact(clean(words)).trim() : null, steps: seen.steps,
-    helpers: seen.helpers.map((h) => ({ name: oneLine(h.name), kind: h.kind, note: h.since ? elapsed(h.since) : '' })),
+    words: words ? redact(clean(words)).trim() : null, logs,
   }
 }
 

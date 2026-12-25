@@ -1,6 +1,7 @@
-// The live screen of `status --watch`. render() and renderTranscript() are pure; watch() owns the terminal.
+// The live screen of `status --watch`. renderBoxes(), render() and renderTranscript() are pure; watch() owns the terminal.
 // It only looks: no key changes any work.
 import { setTimeout as sleep } from 'node:timers/promises'
+import { stripVTControlCharacters } from 'node:util'
 import type { Step } from './types.ts'
 
 export interface Row {
@@ -12,6 +13,13 @@ export interface Row {
   /** What it is doing, waiting for, or how it ended. */
   note: string
   bad?: boolean
+}
+/** What one worker is up to, from its log. */
+export interface Log {
+  /** What it has running right now besides itself. */
+  helpers: { name: string; kind: string; note: string }[]
+  /** Everything it said, did and got back, oldest first. */
+  steps: Step[]
 }
 export interface View {
   running: boolean
@@ -29,11 +37,11 @@ export interface View {
   hint: string | null
   /** The worker's question or summary, when that is what the captain needs to read. */
   words: string | null
-  /** What the worker has running right now besides itself. */
-  helpers: { name: string; kind: string; note: string }[]
-  /** Everything it said, did and got back, oldest first. */
-  steps: Step[]
+  /** By task: every one under way, and the selected one. */
+  logs: Map<string, Log>
 }
+const QUIET: Log = { helpers: [], steps: [] }
+const chosenLog = (view: View): Log => view.logs.get(view.selected ?? '') ?? QUIET
 
 type Paint = 'bold' | 'dim' | 'red' | 'green' | 'yellow' | 'cyan'
 const CODES: Record<Paint, number> = { bold: 1, dim: 2, red: 31, green: 32, yellow: 33, cyan: 36 }
@@ -112,29 +120,30 @@ function stepLines(step: Step, columns: number, color: boolean, most: number): s
   if (known?.key === key) return known.lines
   const { W, line } = pen(columns, color)
   const [mark, hue, tone] = LOOK[step.kind]
-  let text = wrap(step.text, W - 8)
+  const gutter = columns < 70 ? 0 : 6 // a box has no room for the clock
+  let text = wrap(step.text, W - gutter - 2)
   if (text.length > most && step.kind !== 'says' && step.kind !== 'thinks') {
     text = text.filter((t) => t)
     const start = Math.ceil(most / 2)
     const end = Math.floor(most / 2)
-    if (text.length > most) text = [...text.slice(0, start), `… ${text.length - start - end} more lines`, ...text.slice(text.length - end)]
+    if (text.length > most + 1) text = [...text.slice(0, start), `… ${text.length - start - end} more lines`, ...text.slice(text.length - end)]
   }
   const boxed = step.kind === 'output' || step.kind === 'error'
   const clock = step.at && !boxed ? new Date(step.at).toTimeString().slice(0, 5) : ''
-  const lines = text.map((t, i) => line([pad(i ? '' : clock, 6), 'dim'], [`${boxed || !i ? mark : ' '} `, ...(hue ? [hue] : [])], [t, ...(tone ? [tone] : [])]))
+  const lines = text.map((t, i) => line([gutter ? pad(i ? '' : clock, gutter) : '', 'dim'], [`${boxed || !i ? mark : ' '} `, ...(hue ? [hue] : [])], [t, ...(tone ? [tone] : [])]))
   drawn.set(step, { key, lines })
   return lines
 }
 
 /** Steps as lines, naming whoever is speaking when that changes. With `last`, only the end is worked out. */
-function stepsAsLines(steps: Step[], columns: number, color: boolean, most: number, last = Infinity): string[] {
+function stepsAsLines(steps: Step[], columns: number, color: boolean, most: number, last = Infinity, named = true): string[] {
   const { line } = pen(columns, color)
   const parts: string[][] = []
   let count = 0
   for (let i = steps.length - 1; i >= 0 && count < last; i--) {
     const step = steps[i]!
     const lines = stepLines(step, columns, color, most)
-    const turn = step.who !== (steps[i - 1]?.who ?? null) ? [line([step.who ? `helper: ${step.who}` : 'the worker again', 'bold', 'yellow'])] : []
+    const turn = named && step.who !== (steps[i - 1]?.who ?? null) ? [line([step.who ? `helper: ${step.who}` : 'the worker again', 'bold', 'yellow'])] : []
     parts.push([...turn, ...lines])
     count += turn.length + lines.length
   }
@@ -146,13 +155,14 @@ function stepsAsLines(steps: Step[], columns: number, color: boolean, most: numb
 export function renderTranscript(view: View, columns: number, height: number, top: number | null, full: boolean, now = new Date(), color = true): { lines: string[]; top: number; max: number } {
   const { W, line, rule } = pen(columns, color)
   const row = view.rows.find((r) => r.id === view.selected)
-  const all = stepsAsLines(view.steps, columns, color, full ? 400 : 8)
+  const { helpers, steps } = chosenLog(view)
+  const all = stepsAsLines(steps, columns, color, full ? 400 : 8)
   const room = Math.max(1, height - 4)
   const max = Math.max(0, all.length - room)
   const from = top === null ? max : Math.max(0, Math.min(top, max))
   const where = from >= max ? (row?.group === 'active' ? 'newest, live' : 'the end') : `${Math.round((from / max) * 100)}%`
   const note = `  ${row?.note ?? ''}`
-  const busy = view.helpers.length ? `  ${spin(now)} ${view.helpers.map((h) => (h.kind === 'thinking' ? 'thinking' : h.name)).join(', ')}` : ''
+  const busy = helpers.length ? `  ${spin(now)} ${helpers.map((h) => (h.kind === 'thinking' ? 'thinking' : h.name)).join(', ')}` : ''
   const body = all.length ? all.slice(from, from + room) : [line(['Nothing yet.', 'dim'])]
   const lines = [
     line([fit(row?.title ?? '', Math.max(10, W - width(note) - Math.min(30, width(busy)))), 'bold', 'cyan'], [note, 'dim'], [busy, 'yellow']),
@@ -163,11 +173,142 @@ export function renderTranscript(view: View, columns: number, height: number, to
   return { lines: lines.slice(0, height), top: from, max }
 }
 
-/** The whole screen: at most `height` lines, none wider than `columns`. */
+const GROUPS = [['needs', 'NEEDS YOU', 'yellow'], ['active', 'WORKING', 'cyan'], ['waiting', 'WAITING', 'dim'], ['done', 'FINISHED', 'dim']] as const
+const icon = (r: Row, now: Date): [string, Paint] => r.bad ? ['✗', 'red'] : r.group === 'needs' ? ['!', 'yellow']
+  : r.group === 'active' ? [spin(now), 'cyan'] : r.group === 'waiting' ? ['·', 'dim'] : ['✓', 'green']
+const stateOf = (view: View): [string, Paint] => view.paused ? ['‖ paused', 'yellow'] : view.running ? ['● running', 'green'] : ['○ idle', 'dim']
+
+/** `lines` in a border: exactly `w` columns wide and `h` lines high. */
+function frame(w: number, h: number, title: string, note: string, tone: Paint[], lines: string[], color: boolean): string[] {
+  const paint = painter(color)
+  const end = note ? ` ${fit(note, Math.floor(w / 3))} ` : ''
+  const name = ` ${fit(title, w - 6 - width(end))} `
+  const side = paint('│', ...tone)
+  const rows = Array.from({ length: h - 2 }, (_, i) => {
+    const l = lines[i] ?? ''
+    return `${side}${l}${' '.repeat(Math.max(0, w - 2 - width(stripVTControlCharacters(l))))}${side}`
+  })
+  return [
+    paint('╭─', ...tone) + paint(name, 'bold', ...tone) + paint('─'.repeat(Math.max(0, w - 4 - width(name) - width(end))), ...tone) + paint(end, 'dim') + paint('─╮', ...tone),
+    ...rows, paint(`╰${'─'.repeat(w - 2)}╯`, ...tone),
+  ]
+}
+
+const BOX_W = 44
+const BOX_H = 9
+/** Too small a window for a list beside a readable box shows the plain list instead. */
+export const fitsBoxes = (columns: number, height: number) => columns >= 82 && height >= 16
+
+/** The job list on the left, a live box for each running agent on the right. */
+export function renderBoxes(view: View, columns: number, height: number, now = new Date(), color = true): string[] {
+  const total = columns - 1 // erasing to the end of a full line would take its last character
+  const { W, line } = pen(columns, color)
+  const state = stateOf(view)
+  const right = `${state[0]}  ${now.toTimeString().slice(0, 8)}`
+  const facts: [string, ...Paint[]][] = [['windlass', 'bold', 'cyan']]
+  let used = 8
+  for (const parts of [
+    ...view.usage.map((u): [string, ...Paint[]][] => {
+      const over = u.used >= u.stop
+      const full = Math.round(Math.min(1, Math.max(0, u.used)) * 8)
+      return [[`   ${u.name} `, 'dim'], ['█'.repeat(full), over ? 'red' : u.used >= u.stop * 0.8 ? 'yellow' : 'green'], ['░'.repeat(8 - full), 'dim'], [` ${Math.round(u.used * 100)}%`, 'bold'], [over ? ' no new work' : '', 'red']]
+    }),
+    [['   workers ', 'dim'], [`${view.workers} of ${view.maxWorkers}`]] as [string, ...Paint[]][],
+    [['   memory ', 'dim'], [`${(view.freeMB / 1024).toFixed(1)} GB`, ...(view.lowMemory ? ['yellow' as const] : [])]] as [string, ...Paint[]][],
+    [['   cost ', 'dim'], [view.cost]] as [string, ...Paint[]][],
+  ]) {
+    const size = parts.reduce((n, [t]) => n + width(t), 0)
+    if (used + size + width(right) + 2 > W) continue // what does not fit is left out, not cut
+    facts.push(...parts)
+    used += size
+  }
+  const head = [line(...facts, [' '.repeat(Math.max(2, W - used - width(right)))], [state[0], state[1]], [`  ${now.toTimeString().slice(0, 8)}`, 'dim'])]
+  if (view.paused) head.push(line([view.paused, 'yellow']))
+  const H = height - head.length - 1
+
+  // Boxes: the chosen task if it is not running, then those that are, then their helper agents.
+  const chosen = view.rows.find((r) => r.id === view.selected)
+  const active = view.rows.filter((r) => r.group === 'active')
+  const boxes: { row: Row; who: string | null; note: string }[] = [
+    ...(chosen && chosen.group !== 'active' ? [chosen] : []), ...active].map((row) => ({ row, who: null, note: row.note }))
+  for (const row of active) {
+    const seen = new Set<string>()
+    for (const h of view.logs.get(row.id)?.helpers ?? []) if (h.kind === 'helper' && !seen.has(h.name)) boxes.push({ row, who: h.name, note: (seen.add(h.name), h.note) })
+  }
+  const L = Math.max(28, Math.min(38, Math.floor(total * 0.24)))
+  const R = total - L
+  const most = { across: Math.max(1, Math.floor(R / BOX_W)), down: Math.max(1, Math.floor(H / BOX_H)) }
+  const across = Math.min(most.across, Math.ceil(Math.sqrt(boxes.length)))
+  const shown = boxes.slice(0, across * most.down)
+  const missing = boxes.length - shown.length
+  const mine = boxes.findIndex((b) => b.row === chosen && !b.who)
+  if (mine >= shown.length) shown[shown.length - 1] = boxes[mine]! // the chosen one is always on screen
+
+  const draw = (box: (typeof boxes)[number], w: number, h: number): string[] => {
+    const { row, who } = box
+    const log = view.logs.get(row.id) ?? QUIET
+    const inside = pen(w - 2, color)
+    const room = h - 2
+    const top: string[] = []
+    if (row === chosen && !who) {
+      if (view.hint) top.push(...wrap(view.hint, inside.W).map((l) => inside.line([l, 'yellow'])))
+      if (view.words) top.push(...wrap(view.words, inside.W - 2).map((l) => inside.line(['│ ', 'yellow'], [l])))
+      top.splice(Math.max(1, room - 3))
+      if (top.length) top.push('')
+    }
+    const boxed = new Set(shown.filter((b) => b.row === row && b.who).map((b) => b.who))
+    const steps = log.steps.filter((s) => (who ? s.who === who : !boxed.has(s.who)))
+    const doing = who ? [] : log.helpers.filter((h) => !boxed.has(h.name)).slice(0, 2)
+      .map((h) => inside.line([`${spin(now)} ${h.kind}: `, 'yellow'], [h.name], [`  ${h.note}`, 'dim']))
+    const left = room - top.length - doing.length
+    const did = left > 0 ? stepsAsLines(steps, w - 2, color, 4, left, !who) : []
+    const tone: Paint[] = row === chosen && !who ? ['cyan', 'bold'] : row.bad ? ['red'] : row.group === 'needs' ? ['yellow'] : ['dim']
+    const number = active.indexOf(row) + 1
+    return frame(w, h, `${number ? `${number} ` : ''}${who ? `helper: ${who}` : row.title}`, box.note, tone,
+      [...top, ...(did.length || top.length ? did : [inside.line(['Nothing yet.', 'dim'])]), ...doing].slice(0, room), color)
+  }
+  const grid: string[] = []
+  const lanes = Math.ceil(shown.length / across)
+  for (let i = 0; i < lanes; i++) {
+    const lane = shown.slice(i * across, (i + 1) * across)
+    const h = Math.floor(H / lanes) + (i < H % lanes ? 1 : 0)
+    const drawn = lane.map((b, j) => draw(b, Math.floor(R / lane.length) + (j < R % lane.length ? 1 : 0), h))
+    for (let y = 0; y < h; y++) grid.push(drawn.map((d) => d[y]).join(''))
+  }
+  if (!shown.length) grid.push(...frame(R, H, 'No agents running', '', ['dim'], ['', pen(R - 2, color).line(['Tell your first mate what you want done.', 'dim'])], color))
+
+  const side = pen(L - 2, color)
+  const list: string[] = []
+  let at = 0
+  for (const [group, title, tone] of GROUPS) {
+    const rows = view.rows.filter((r) => r.group === group)
+    if (!rows.length) continue
+    if (list.length) list.push('')
+    list.push(side.line([title, 'bold', tone]))
+    for (const r of rows) {
+      const own = r.id === view.selected
+      if (own) at = list.length
+      const [mark, hue] = icon(r, now)
+      const number = active.indexOf(r) + 1
+      list.push(side.line([own ? '›' : ' ', 'cyan'], [`${mark} `, hue], [`${number ? `${number} ` : ''}${r.title}`, ...(own ? ['bold' as const] : group === 'done' ? ['dim' as const] : [])]))
+      list.push(side.line([`   ${r.note}`, r.bad ? 'red' : group === 'needs' ? 'yellow' : 'dim']))
+      if (group === 'active') for (const h of view.logs.get(r.id)?.helpers ?? []) if (h.kind === 'helper') list.push(side.line(['   └ ', 'dim'], [h.name, 'yellow']))
+    }
+  }
+  if (!list.length) list.push(side.line(['No work yet.', 'dim']))
+  const from = Math.max(0, Math.min(at - Math.floor((H - 2) / 2), list.length - (H - 2)))
+  const jobs = frame(L, H, 'JOBS', '', ['dim'], list.slice(from, from + H - 2), color)
+
+  const foot = line(['↑ ↓', 'bold'], [' choose   ', 'dim'], ['Enter', 'bold'], [' full screen   ', 'dim'], ['g', 'bold'], [' list   ', 'dim'], ['q', 'bold'], [' close (the work goes on)', 'dim'],
+    [missing ? `   ${missing} more: enlarge the window to see` : '', 'yellow'])
+  return [...head, ...jobs.map((l, y) => l + grid[y]), foot]
+}
+
+/** The whole screen as one list, for small windows: at most `height` lines, none wider than `columns`. */
 export function render(view: View, columns: number, height: number, now = new Date(), color = true): string[] {
   const { W, line, rule } = pen(columns, color)
 
-  const state: [string, Paint] = view.paused ? ['‖ paused', 'yellow'] : view.running ? ['● running', 'green'] : ['○ idle', 'dim']
+  const state = stateOf(view)
   const clock = now.toTimeString().slice(0, 8)
   const head = [line(['windlass', 'bold', 'cyan'], [' '.repeat(Math.max(2, W - 8 - state[0].length - 2 - clock.length))], [state[0], state[1]], [`  ${clock}`, 'dim']), '']
   if (view.paused) head.push(line([view.paused, 'yellow']))
@@ -181,12 +322,10 @@ export function render(view: View, columns: number, height: number, now = new Da
   }
   head.push(line(['Workers ', 'dim'], [`${view.workers} of ${view.maxWorkers}`], ['   Memory ', 'dim'], [`${(view.freeMB / 1024).toFixed(1)} GB free`, ...(view.lowMemory ? ['yellow' as const] : [])], ['   Cost ', 'dim'], [view.cost]), '')
 
-  const icon = (r: Row): [string, Paint] => r.bad ? ['✗', 'red'] : r.group === 'needs' ? ['!', 'yellow']
-    : r.group === 'active' ? [spin(now), 'cyan'] : r.group === 'waiting' ? ['·', 'dim'] : ['✓', 'green']
   const list: string[] = []
   const tasks = new Set<string>()
   let at = 0
-  for (const [group, title, tone] of [['needs', 'NEEDS YOU', 'yellow'], ['active', 'WORKING', 'cyan'], ['waiting', 'WAITING', 'dim'], ['done', 'FINISHED', 'dim']] as const) {
+  for (const [group, title, tone] of GROUPS) {
     const rows = view.rows.filter((r) => r.group === group)
     if (!rows.length) continue
     if (list.length) list.push('')
@@ -194,7 +333,7 @@ export function render(view: View, columns: number, height: number, now = new Da
     for (const r of rows) {
       const chosen = r.id === view.selected
       if (chosen) at = list.length
-      const [mark, hue] = icon(r)
+      const [mark, hue] = icon(r, now)
       const note = fit(r.note, Math.floor(W / 2))
       const room = W - 4 - width(note) - 2
       list.push(line([chosen ? '› ' : '  ', 'cyan'], [`${mark} `, hue], [`${pad(fit(r.title, room), room)}  `, ...(chosen ? ['bold' as const] : group === 'done' ? ['dim' as const] : [])],
@@ -205,7 +344,8 @@ export function render(view: View, columns: number, height: number, now = new Da
   if (!list.length) list.push(line(['No work yet. Tell your first mate what you want done.', 'dim']))
 
   const chosen = view.rows.find((r) => r.id === view.selected)
-  const foot = ['', line(['↑ ↓', 'bold'], [' choose   ', 'dim'], ['Enter', 'bold'], [' everything it said and did   ', 'dim'], ['q', 'bold'], [' close (the work goes on)', 'dim'])]
+  const { helpers, steps: did } = chosenLog(view)
+  const foot = ['', line(['↑ ↓', 'bold'], [' choose   ', 'dim'], ['Enter', 'bold'], [' everything it said and did   ', 'dim'], ['g', 'bold'], [' boxes   ', 'dim'], ['q', 'bold'], [' close (the work goes on)', 'dim'])]
   // A short window keeps the chosen row in view; the details get what is left.
   const body = Math.max(1, height - head.length - foot.length)
   const details = (room: number): string[] => {
@@ -213,9 +353,9 @@ export function render(view: View, columns: number, height: number, now = new Da
     const about = [line([`${chosen.project} · ${chosen.model} · ${chosen.id}`, 'dim'])]
     if (view.hint) about.push(line([view.hint, 'yellow']))
     if (view.words) about.push(...wrap(view.words, W - 2).map((l) => line(['│ ', 'yellow'], [l])))
-    for (const h of view.helpers) about.push(line([`${spin(now)} `, 'yellow'], [`${h.kind}: `, 'yellow'], [h.name], [`  ${h.note}`, 'dim']))
+    for (const h of helpers) about.push(line([`${spin(now)} `, 'yellow'], [`${h.kind}: `, 'yellow'], [h.name], [`  ${h.note}`, 'dim']))
     const left = room - 3 - about.length
-    const steps = left > 0 ? stepsAsLines(view.steps, columns, color, 4, left) : []
+    const steps = left > 0 ? stepsAsLines(did, columns, color, 4, left) : []
     return ['', rule(fit(chosen.title, W - 4)), ...about.slice(0, room - 2), ...(steps.length ? ['', ...steps] : [])]
   }
   const listMax = Math.max(1, Math.min(list.length, body - details(Math.floor(body / 2)).length))
@@ -232,6 +372,7 @@ export async function watch(look: (chosen: string | null) => Promise<View>, { st
   let chosen: string | null = null
   let view = await look(null)
   let stale = false
+  let boxes = true
   let open = false
   let full = false
   let top: number | null = null
@@ -240,7 +381,7 @@ export async function watch(look: (chosen: string | null) => Promise<View>, { st
     const color = !process.env.NO_COLOR
     let lines
     if (open) ({ lines, ...shown } = renderTranscript(view, stdout.columns, stdout.rows, top, full, new Date(), color))
-    else lines = render(view, stdout.columns, stdout.rows, new Date(), color)
+    else lines = (boxes && fitsBoxes(stdout.columns, stdout.rows) ? renderBoxes : render)(view, stdout.columns, stdout.rows, new Date(), color)
     stdout.write(`\x1b[H${lines.map((l) => `${l}\x1b[K`).join('\r\n')}\x1b[J`)
   }
   const key = (data: string) => {
@@ -261,10 +402,14 @@ export async function watch(look: (chosen: string | null) => Promise<View>, { st
       if (view.selected) [open, top, chosen] = [true, null, view.selected]
       return draw()
     }
+    if (data === 'g') {
+      boxes = !boxes
+      return draw()
+    }
     if (!step || !view.rows.length) return
     const next = view.rows.findIndex((r) => r.id === view.selected) + step
     chosen = view.rows[Math.max(0, Math.min(view.rows.length - 1, next))]!.id
-    view = { ...view, selected: chosen, hint: null, words: null, helpers: [], steps: [] }
+    view = { ...view, selected: chosen, hint: null, words: null }
     stale = true
     draw()
   }

@@ -3,16 +3,17 @@ import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
-import { fit, render, renderTranscript, watch, width, wrap } from '../src/watch.ts'
+import { fit, fitsBoxes, render, renderBoxes, renderTranscript, watch, width, wrap } from '../src/watch.ts'
 import type { Step } from '../src/types.ts'
-import type { Row, View } from '../src/watch.ts'
+import type { Log, Row, View } from '../src/watch.ts'
 
 const row = (id: string, group: Row['group'], note = 'x', title = `Title of ${id}`): Row => ({ id, title, project: 'app', model: 'claude:sonnet', group, note })
 const step = (kind: Step['kind'], text: string, who: string | null = null): Step => ({ kind, text, at: null, who })
-const view = (rows: Row[], more: Partial<View> = {}): View => ({
+const view = (rows: Row[], { steps = [step('does', '$ npm test'), step('output', 'ran the tests')], helpers = [], ...more }: Partial<View & Log> = {}): View => ({
   running: true, paused: null, freeMB: 2900, lowMemory: false, workers: 1, maxWorkers: 4, cost: '$0.35',
   usage: [{ name: 'claude 5 hours', used: 0.24, resets: '00:45', stop: 0.7 }, { name: 'claude 7 days', used: 0.95, resets: null, stop: 0.9 }],
-  rows, selected: rows[0]?.id ?? null, hint: null, words: null, helpers: [], steps: [step('does', '$ npm test'), step('output', 'ran the tests')], ...more,
+  rows, selected: rows[0]?.id ?? null, hint: null, words: null,
+  logs: new Map([[more.selected ?? rows[0]?.id ?? '', { steps, helpers }]]), ...more,
 })
 const many = [row('r', 'needs', 'ready to land'), row('w', 'active', 'working 4m', '日本語のとても長い題名 🚀 '.repeat(9)),
   ...Array.from({ length: 30 }, (_, i) => row(`q${i}`, 'waiting', 'for a free worker (limit 4)'.repeat(3))), row('d', 'done', 'landed 23:15')]
@@ -59,6 +60,40 @@ test('the transcript scrolls, follows the newest line, names helpers and shorten
   assert.doesNotMatch(at(null, true, 70).text, /more lines/)
   assert.equal(at(9999).top, at(null).top)
   for (const columns of [20, 50]) for (const height of [4, 9]) for (const l of renderTranscript(v, columns, height, 3, true).lines) assert.ok(width(stripVTControlCharacters(l)) <= columns + 1)
+})
+
+const crew = (n: number, more: Partial<View> = {}) => {
+  const rows = [row('r', 'needs', 'ready to land'), ...Array.from({ length: n }, (_, i) => row(`w${i}`, 'active', `working ${i}m`)), row('q', 'waiting', 'for a free worker'), row('d', 'done', 'landed 23:15')]
+  const logs = new Map<string, Log>(rows.map((r) => [r.id, { helpers: [], steps: [step('says', `words of ${r.id} `.repeat(3)), step('output', '日本 '.repeat(90))] }]))
+  if (n) logs.set('w0', { helpers: [{ name: 'Look around', kind: 'helper', note: '2m' }, { name: 'npm test', kind: 'running', note: '9s' }], steps: [step('says', 'main words'), step('says', 'helper words', 'Look around')] })
+  return view(rows, { selected: n ? 'w0' : null, logs, ...more })
+}
+
+test('the boxes fill the window exactly, whatever its size and the size of the crew', () => {
+  for (const columns of [82, 100, 131, 158, 250]) for (const height of [16, 24, 41, 70]) for (const n of [0, 1, 2, 3, 4, 7, 20]) for (const selected of ['r', 'w0', 'd', null]) for (const extra of [{}, { paused: 'Paused. '.repeat(40), hint: 'Do. '.repeat(90), words: '日本 '.repeat(400) }]) {
+    assert.ok(fitsBoxes(columns, height))
+    const lines = renderBoxes(crew(n, { selected, ...extra }), columns, height).map((l) => stripVTControlCharacters(l))
+    assert.equal(lines.length, height)
+    for (const l of lines) assert.ok(width(l) <= columns, `${columns}x${height} n=${n}: ${width(l)} ${l}`)
+    for (const l of lines.slice(-5, -1)) assert.equal(width(l), columns - 1, l)
+  }
+  assert.ok(!fitsBoxes(80, 40) && !fitsBoxes(158, 12))
+})
+
+test('every running agent and helper gets its own box, with only its own words', () => {
+  const out = renderBoxes(crew(3), 158, 41, new Date(), false).join('\n')
+  for (const want of [/JOBS/, /╭─ 1 Title of w0 ─+ working 0m ─╮/, /╭─ 2 Title of w1 /, /╭─ 3 Title of w2 /, /╭─ 1 helper: Look around ─+ 2m ─╮/, /└ Look around/, /running: npm test  9s/, /words of w1/, /● helper words/]) assert.match(out, want)
+  assert.doesNotMatch(out, /words of r|the worker again|╭─ Title of r/)
+  assert.equal(out.split('helper words').length, 2, 'said once, in its own box')
+  const asked = renderBoxes(crew(3, { selected: 'r', words: 'Which colour?', hint: 'Tell your first mate' }), 158, 41, new Date(), false).join('\n')
+  for (const want of [/╭─ Title of r ─+ ready to land ─╮/, /Tell your first mate/, /│ Which colour\?/, /╭─ 3 Title of w2 /]) assert.match(asked, want)
+  assert.match(renderBoxes(crew(0), 100, 24, new Date(), false).join('\n'), /No agents running/)
+})
+
+test('when not all boxes fit, the chosen one does and the rest are counted', () => {
+  const out = renderBoxes(crew(9, { selected: 'w8' }), 100, 24, new Date(), false).join('\n')
+  assert.match(out, /╭─ 9 Title of w8 /)
+  assert.match(out, /8 more: enlarge the window/)
 })
 
 test('wrap breaks at spaces, keeps indents and splits what is too long', () => {
