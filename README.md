@@ -4,17 +4,31 @@ windlass lets you talk to one coding agent while a crew does the work. You descr
 
 This is a homage to [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen. The idea, the captain and first mate vocabulary, the main ground rules and the names `/ahoy`, `/bearings` and `/afk` come from firstmate. The code and the instructions are written from scratch.
 
-## Start
+## Setup
 
 You need Windows 10 or 11, Node 24 or newer, git, and at least one coding agent CLI that is signed in. There is no install step and no runtime dependency.
 
-In this README, `windlass` means `node bin/windlass.mjs`, run from the windlass folder. Open a terminal in that folder and run:
+1. Download windlass and check that everything it needs is there:
 
-    node bin/windlass.mjs doctor
+       git clone https://github.com/Zoronium/windlass
+       cd windlass
+       node bin/windlass.mjs doctor
 
-doctor checks Node, git, the agents and free memory. Then start your agent in the same folder, with `claude` or `codex`. Tell it which project to add and what you want. For example:
+2. Start your agent in that folder, with `claude` or `codex`. Always start it here, whichever project you want to work on.
 
-> Add the project D:\code\shop, check it with npm test, and make the cart keep its items after a reload.
+3. Tell it which project to add and what you want. You add a project once; after that, its name is enough. For example:
+
+   > Add the project D:\code\shop, check it with npm test, and make the cart keep its items after a reload.
+
+   The project must be a git repository with at least one commit. For a new folder, run `git init` and make a first commit.
+
+4. To watch the crew work, open a second terminal in the windlass folder:
+
+       node bin/windlass.mjs status --watch
+
+   Press Enter on a task to see everything its worker thought, said and did.
+
+In the rest of this README, `windlass` means `node bin/windlass.mjs`, run from the windlass folder. From another folder, use the full path, such as `node D:\windlass\bin\windlass.mjs status`.
 
 ## Which agents work
 
