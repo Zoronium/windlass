@@ -15,7 +15,9 @@ import { homeDir, openStore } from './store.ts'
 import type { Store } from './store.ts'
 import { ensureSupervisor, pauses, resumeAgent, runSupervisor, supervisorAlive } from './supervisor.ts'
 import { DEFAULTS, OTHER_WINDOWS_CEILING, WindlassError } from './types.ts'
-import type { Delivery, Kind, News, NewTask, Project, Settings, State, Task } from './types.ts'
+import type { Delivery, Kind, News, NewTask, Project, RunReport, Settings, State, Task } from './types.ts'
+import { watch } from './watch.ts'
+import type { Row, View } from './watch.ts'
 
 const CLI = 'node bin/windlass.mjs'
 
@@ -590,6 +592,61 @@ function scrubbed(store: Store, value: unknown, detail: boolean): string {
   }, 2)
 }
 
+const HINTS: Partial<Record<State, string>> = {
+  ready: 'Tell your first mate "land it", or say what to change.',
+  asking: 'Tell your first mate the answer:',
+  failed: 'Ask your first mate what went wrong.',
+  reported: 'Ask your first mate for the report.',
+}
+
+/** Everything the live screen shows. `chosen` is the task the captain picked, if any. */
+async function screen(store: Store, chosen: string | null): Promise<View> {
+  const { needs, active, queued, finished } = board(store)
+  const settings = store.settings()
+  const row = (group: Row['group'], note: (t: Task) => string) => (t: Task): Row => ({
+    id: t.id, title: oneLine(redact(t.title)), project: t.project, model: oneLine(t.model), group, note: oneLine(note(t)), bad: t.state === 'failed',
+  })
+  const rows = [
+    ...needs.map(row('needs', (t) => NEEDS[t.state]!)),
+    ...active.map(row('active', (t) => {
+      const run = store.lastRun(t.id)
+      return `${t.state} ${elapsed(run && run.endedAt === null ? run.startedAt : t.updatedAt)}`
+    })),
+    ...queued.map(row('waiting', (t) => `for ${waitingFor(store, t)}`)),
+    ...finished.map(row('done', (t) => `${t.state} ${when(t.updatedAt)}`)),
+  ]
+  const selected = rows.find((r) => r.id === chosen)?.id ?? rows[0]?.id ?? null
+  const task = selected ? store.task(selected) : null
+  const run = task && store.lastRun(task.id)
+  const words = task?.state === 'asking' ? task.question : task?.state === 'ready' ? task.summary : null
+  // Workers often start a command by going to their own folder, which would fill the line. `log` shows it whole.
+  const did = words || !run ? [] : activity(store, task!, run.logPath).slice(-20).map((l) => l.replace(/\bcd ["']?[^\s"']*[\\/]wt[\\/][^\s"';&]*["']?\s*(;|&&)\s*/, ''))
+
+  const held = [
+    ...(store.fact('paused') ? ['Everything is paused. Tell your first mate "resume".'] : []),
+    ...store.facts('paused:').map(({ key }) => `${key.slice('paused:'.length)} is paused. Tell your first mate "resume".`),
+    ...pauses(store).map((p) => p.reason === 'usage' ? `${p.agent} hit its usage limit${p.until ? ` until ${when(p.until)}` : ''}.`
+      : `${p.agent} needs ${p.reason === 'signin' ? 'you to sign in' : 'more credits'}.`),
+  ]
+  const usage = store.facts('usage:').flatMap(({ key, value }) => {
+    const seen = JSON.parse(value) as NonNullable<RunReport['usage']>
+    const agent = key.slice('usage:'.length)
+    return (seen.windows ?? [{ name: 'usage', ...seen }]).filter((w) => !w.resetsAt || w.resetsAt > Date.now()).map((w) => ({
+      name: `${agent} ${({ five_hour: '5 hours', seven_day: '7 days' } as Record<string, string>)[w.name] ?? oneLine(w.name).replaceAll('_', ' ')}`,
+      used: w.utilization, resets: w.resetsAt ? when(w.resetsAt) : null,
+      stop: w.name === 'five_hour' ? settings.usageCeiling : Math.max(OTHER_WINDOWS_CEILING, settings.usageCeiling),
+    }))
+  })
+  const free = freeMB()
+  return {
+    running: await supervisorAlive(store.home), paused: held.join(' ') || null, usage, rows, selected,
+    freeMB: free, lowMemory: free - settings.workerMB < settings.reserveMB,
+    workers: active.filter((t) => t.state === 'working').length, maxWorkers: settings.maxWorkers, cost: `${money(store.totalCost())} (estimate)`,
+    hint: rows.find((r) => r.id === selected)?.group === 'needs' ? HINTS[task!.state] ?? null : null,
+    activity: (words ? wrap(redact(words), '', '', true) : did.map((l) => redact(l))).map((l) => oneLine(l)).filter(Boolean),
+  }
+}
+
 async function status(store: Store, id: string | undefined, flags: Flags): Promise<void> {
   const draw = async () => {
     if (flags.json) {
@@ -608,6 +665,7 @@ async function status(store: Store, id: string | undefined, flags: Flags): Promi
     }
   }
   if (!flags.watch) return draw()
+  if (!id && !flags.json && process.stdout.isTTY && process.stdin.isTTY) return watch((chosen) => screen(store, chosen))
   for (;;) {
     if (process.stdout.isTTY) process.stdout.write('\x1b[2J\x1b[H')
     await draw()

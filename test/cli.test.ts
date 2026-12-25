@@ -259,6 +259,26 @@ describe('windlass cli', { concurrency: 8 }, () => {
     assert.doesNotMatch(out, /\u001b/)
   })
 
+  test('the live screen hides secrets and strips escapes in what the worker says', async (t) => {
+    const { dir, store } = sandbox(t)
+    seed(store, 'a', 'working')
+    const logPath = path.join(dir, 'live.jsonl')
+    const command = 'cd /c/x/.windlass/wt/a; echo live-secret-value \x1b]0;evil\x07 done'
+    fs.writeFileSync(logPath, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command } }] } }) + '\n')
+    store.startRun({ taskId: 'a', pid: 999999, pidStart: 1, startedAt: Date.now(), logPath })
+    // a stand-in terminal: Ctrl+C after the first screen
+    const script = `Object.assign(process.stdout, { isTTY: true, columns: 100, rows: 30 })
+      Object.assign(process.stdin, { isTTY: true, setRawMode() { return process.stdin } })
+      process.argv = [process.argv[0], 'windlass', 'status', '--watch']
+      setTimeout(() => process.stdin.emit('data', String.fromCharCode(3)), 1000)
+      await import(${JSON.stringify(new URL('../src/cli.ts', import.meta.url).href)})`
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8', timeout: 20_000, env: { ...process.env, WINDLASS_HOME: store.home, WINDLASS_NO_SUPERVISOR: '1', LIVE_TOKEN: 'live-secret-value', NO_COLOR: '1' },
+    })
+    assert.match(out, /│ ran echo \[hidden LIVE_TOKEN\]\s+done/)
+    assert.doesNotMatch(out, /live-secret-value|\x1b\]0;|evil/)
+  })
+
   test('news prints open items with the commands that answer them', async (t) => {
     const { store, ok } = sandbox(t)
     assert.match(await ok(['news']), /No open news/)
@@ -277,14 +297,14 @@ describe('windlass cli', { concurrency: 8 }, () => {
 
   test('worker news leaves items unseen and keeps windlass facts outside the quote', async (t) => {
     const { store, ok } = sandbox(t)
-    seed(store, 'r', 'ready', {}, { summary: 'X'.repeat(4100) })
+    seed(store, 'r', 'ready', {}, { summary: '¤'.repeat(4100) })
     store.raise('r', 'ready', 'The check passed.')
     const out = await ok(['news'], { env: { WINDLASS_WORKER: 'r' } })
     assert.equal(store.openNews({ unseenOnly: true }).length, 1)
-    assert.equal(out.split('X').length - 1, 4000)
+    assert.equal(out.split('¤').length - 1, 4000)
     assert.match(out, /100 characters cut.*Get-Content/)
     assert.match(out, /^  The check passed\.$/m)
-    assert.ok(out.split('\n').filter(line => line.includes('X')).every(line => line.startsWith('  | ')))
+    assert.ok(out.split('\n').filter(line => line.includes('¤')).every(line => line.startsWith('  | ')))
   })
 
   test('wait exits at once when nothing can happen', async (t) => {
