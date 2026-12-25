@@ -63,6 +63,8 @@ Only Claude Code wakes up by itself when a background command exits, so it hears
 
 A check runs code an AI wrote, with your Windows rights, before you have approved that code, so a hostile worker could still get past your approval. Use windlass only on repositories you trust, or inside a virtual machine. Commands that change something are refused inside a worker; that is a guard rail, not a security boundary. Codex workers run in Codex's sandbox, but their checks do not.
 
+The [security and performance report](https://advaitjain.com/windlass/) lists the attacks tried, what was fixed, and the limits measured.
+
 ## Everyday words
 
 Type these to the first mate, not in the terminal.

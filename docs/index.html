@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Coding Agent Security on Windows: windlass Test Report</title>
+<meta name="description" content="Is it safe to run AI coding agents in parallel on Windows? 26 attack tests, 12 security holes fixed, and the risks and speed limits that remain in windlass.">
+<link rel="canonical" href="https://advaitjain.com/windlass/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="AI Coding Agent Security on Windows: windlass Test Report">
+<meta property="og:description" content="Is it safe to run AI coding agents in parallel on Windows? 26 attack tests, 12 security holes fixed, and the risks and speed limits that remain in windlass.">
+<meta property="og:url" content="https://advaitjain.com/windlass/">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "AI Coding Agent Security on Windows: windlass Test Report", "description": "Is it safe to run AI coding agents in parallel on Windows? 26 attack tests, 12 security holes fixed, and the risks and speed limits that remain in windlass.", "url": "https://advaitjain.com/windlass/", "mainEntityOfPage": "https://advaitjain.com/windlass/", "inLanguage": "en", "datePublished": "2026-12-25", "dateModified": "2026-12-25", "author": {"@type": "Person", "name": "Advait Jain", "url": "https://advaitjain.com/"}, "about": {"@type": "SoftwareSourceCode", "name": "windlass", "codeRepository": "https://github.com/Zoronium/windlass", "programmingLanguage": "TypeScript", "runtimePlatform": "Node.js on Windows", "license": "https://opensource.org/license/mit"}}</script>
+<style>
+:root{color-scheme:light dark;--page:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--line:#e7e7e7;--axis:#c2c2c2;--before:#f47230;--after:#257de0;--good:#0aac23;--warn:#fbb315;--crit:#dc3c3d;--serious:#f18a59;--link:#1b64be}
+@media (prefers-color-scheme:dark){:root{--page:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#303030;--axis:#474747;--before:#e76624;--after:#338ced;--link:#6aabf1}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.55 system-ui,"Segoe UI",sans-serif}
+main{max-width:880px;margin:0 auto;padding:40px 20px 72px}
+h1{font-size:30px;line-height:1.2;margin:0 0 4px;letter-spacing:-.01em}
+h2{font-size:21px;margin:44px 0 10px}
+p{margin:0 0 12px}.sub{color:var(--ink2);margin-bottom:24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:14px 0}
+.verdict p:last-child{margin:0}.verdict strong:first-child{font-size:18px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
+.stats .card{margin:0;padding:14px 16px}.stats b{display:block;font-size:26px;line-height:1.2}.stats span{color:var(--ink2);font-size:14px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;color:var(--ink2);font-weight:600;font-size:13px}
+th,td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{white-space:nowrap;font-size:14px}.tag i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.c i{background:var(--crit)}.h i{background:var(--serious)}.m i{background:var(--warn)}.l i{background:var(--axis)}.g i{background:var(--good)}
+ul{margin:0 0 12px;padding-left:20px}li{margin:6px 0}
+.legend{display:flex;gap:18px;font-size:14px;color:var(--ink2);margin:2px 0 14px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.row{display:grid;grid-template-columns:190px 1fr;gap:14px;align-items:center;margin:12px 0}
+.bars{border-left:1px solid var(--axis);display:grid;gap:2px}
+.bar{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);height:18px;font-variant-numeric:tabular-nums}
+.bar i{display:block;height:14px;min-width:2px;border-radius:0 4px 4px 0}.bar:hover{color:var(--ink)}.bar:hover i{opacity:.8}
+.note{color:var(--ink2);font-size:14px}
+a{color:var(--link)}
+code{font:14px ui-monospace,Consolas,monospace;background:var(--page);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+@media(max-width:560px){.row{grid-template-columns:1fr;gap:4px}main{padding-top:24px}.card{padding:14px}th,td{padding-right:8px;font-size:14px}.tag{white-space:normal}code{overflow-wrap:anywhere}}
+</style>
+</head>
+<body><main>
+<h1>Is it safe to run AI coding agents in parallel on Windows? The windlass test report</h1>
+<p class="sub">By <a href="https://advaitjain.com/">Advait Jain</a>. Published <time datetime="2026-12-25">25 December 2026</time>. Covers <a href="https://github.com/Zoronium/windlass/commit/87d23c2">version 87d23c2</a> of <a href="https://github.com/Zoronium/windlass">windlass on GitHub</a>.</p>
+
+<div class="card verdict">
+<p><strong>windlass is safe to use on projects you trust. It is not safe on code from strangers.</strong></p>
+<p>Attack tests on windlass found real security holes, some of them critical. The 12 listed below are patched. One risk can't be removed by a patch: windlass runs your tests on AI-written code before you approve it, with your Windows rights.</p>
+</div>
+
+<div class="stats">
+<div class="card"><b>235 of 235</b><span>tests pass, including 26 attack tests</span></div>
+<div class="card"><b>40</b><span>simulated tasks landed in 158 s, with 2 forced crashes and none lost</span></div>
+<div class="card"><b>4</b><span>different AI agents landed real work in a test project</span></div>
+<div class="card"><b>1 to 4</b><span>workers at once is realistic on the 16 GB test PC (calculated from free memory)</span></div>
+</div>
+
+<h2>What is windlass?</h2>
+<p>windlass is a free, open-source tool that runs several AI coding agents at once on Windows, without WSL. You talk to one agent, and it hands tasks to workers such as Claude Code, Codex, OpenCode or Antigravity. Each worker gets its own git worktree, and by default nothing lands on your branch until you approve it. windlass is inspired by <a href="https://github.com/kunchenguid/firstmate">firstmate</a>.</p>
+
+<h2>Which security holes were found and fixed?</h2>
+<p>Testing found 12 holes in windlass: 3 critical, 6 high and 3 medium. All 12 are patched. Severity is how bad each one was before its patch.</p>
+<div class="card scroll"><table>
+<tr><th scope="col">Severity</th><th scope="col">What could happen</th><th scope="col">Now</th></tr>
+<tr><td class="tag c"><i></i>Critical</td><td>A fake <code>git.exe</code>, <code>npm</code> or <code>node</code> hidden in a project was run as you. Just adding a hostile repo was enough.</td><td>Programs are never picked up from project folders. *</td></tr>
+<tr><td class="tag c"><i></i>Critical</td><td>A special Windows folder link made cleanup delete files outside the task's folder.</td><td>Links are removed; what they point to is never touched.</td></tr>
+<tr><td class="tag c"><i></i>Critical</td><td>A worker could swap its git files, so that windlass ran the worker's commands.</td><td>windlass ignores git files inside a worker's folder. *</td></tr>
+<tr><td class="tag h"><i></i>High</td><td>You could be shown harmless code while different code landed.</td><td><code>diff</code> shows exactly the commit that lands, and leftover processes are stopped. *</td></tr>
+<tr><td class="tag h"><i></i>High</td><td>A worker could hide a changed file, so that failing work passed its check.</td><td>Hidden changes are revealed before every check. *</td></tr>
+<tr><td class="tag h"><i></i>High</td><td>Git hooks written by a worker ran before you approved anything.</td><td>windlass runs git with all hooks off. *</td></tr>
+<tr><td class="tag h"><i></i>High</td><td>A made-up session name from a worker could make windlass close unrelated programs.</td><td>Session names are strictly checked.</td></tr>
+<tr><td class="tag h"><i></i>High</td><td>Codex workers were given write access to the project's whole git folder.</td><td>That access is gone. windlass commits for Codex.</td></tr>
+<tr><td class="tag h"><i></i>High</td><td>An OpenCode worker edited the wrong project: the folder windlass was started from. This happened during the final test, in windlass itself. It added two files, which were removed.</td><td>Workers are no longer told where windlass was started. The same task then stayed in its own folder.</td></tr>
+<tr><td class="tag m"><i></i>Medium</td><td>Text in a repo or report could pose as instructions to the next worker, or as windlass's own words.</td><td>Such text is marked as evidence, cut to size and kept apart.</td></tr>
+<tr><td class="tag m"><i></i>Medium</td><td>Passwords and tokens printed by a failing test reached the next worker's prompt.</td><td>Values of variables named like secrets are hidden.</td></tr>
+<tr><td class="tag m"><i></i>Medium</td><td>A huge message could flood your main session and use up your limit.</td><td>Long text is cut, and at most 20 news items are shown.</td></tr>
+</table></div>
+<p class="note">* The original attack scripts, written before any patch existed, were also run again and failed. The rest are proven by the new tests only.</p>
+
+<h2>What are the remaining risks of running AI coding agents this way?</h2>
+<p>The main risk is that windlass runs your tests on AI-written code before you approve it, with your own Windows rights. Use it only on repositories you trust, or inside a virtual machine.</p>
+<div class="card">
+<ul>
+<li><strong>Tests run AI-written code as you.</strong> A hostile worker could use that to approve and land its own work. The attackers proved this before the patches, and it is still possible. Only running checks in a sandbox or a separate Windows account would stop it.</li>
+<li><strong>Only Codex workers run in a sandbox.</strong> Claude, Grok, OpenCode and Antigravity workers run as you. A hijacked one could change windlass's own database or your main branch. windlass refuses commands like <code>land</code> from a worker, but that stops accidents and tricks, not a determined attack.</li>
+<li><strong>Your saved preferences can be edited by a worker.</strong> windlass now warns when <code>captain.md</code> changes, but doesn't prevent it.</li>
+<li><strong>Pull requests go up before you approve.</strong> In pull request mode, the branch is pushed first and your approval covers only the merge.</li>
+<li><strong>Another program on your PC can block windlass from starting.</strong> Low risk: the crew stops, and nothing is lost.</li>
+</ul>
+</div>
+
+<h2>Did the security fixes slow windlass down?</h2>
+<p>Yes, somewhat: 16 simulated tasks took 69 seconds instead of 57, mostly because starting a check now takes up to a second. Other changes made windlass faster with a long history: <code>status</code> with 10,000 old tasks went from 1.28 to 0.28 seconds.</p>
+<div class="card">
+<p><strong>With a long history, windlass no longer slows down</strong></p>
+<div class="legend"><span><i style="background:var(--before)"></i>Before</span><span><i style="background:var(--after)"></i>After</span></div>
+<div class="row"><div>One work cycle, with 10,000 old tasks</div><div class="bars"><div class="bar" title="Before: 467 ms"><i style="width:28.4%;background:var(--before)"></i>467 ms</div><div class="bar" title="After: 6 ms"><i style="width:0.4%;background:var(--after)"></i>6 ms</div></div></div><div class="row"><div><code>status</code>, with 10,000 old tasks</div><div class="bars"><div class="bar" title="Before: 1,282 ms"><i style="width:78.0%;background:var(--before)"></i>1,282 ms</div><div class="bar" title="After: 280 ms"><i style="width:17.0%;background:var(--after)"></i>280 ms</div></div></div><div class="row"><div>Start of a session, with 10,000 old tasks</div><div class="bars"><div class="bar" title="Before: 1,080 ms"><i style="width:65.7%;background:var(--before)"></i>1,080 ms</div><div class="bar" title="After: 544 ms"><i style="width:33.1%;background:var(--after)"></i>544 ms</div></div></div><div class="row"><div>Reading a 100 MB Claude log</div><div class="bars"><div class="bar" title="Before: 434 ms"><i style="width:26.4%;background:var(--before)"></i>434 ms</div><div class="bar" title="After: 88 ms"><i style="width:5.4%;background:var(--after)"></i>88 ms</div></div></div>
+<p class="note">Milliseconds, shorter is better. Medians on a busy PC, so treat them as roughly ±30%.</p>
+</div>
+<div class="card scroll"><table>
+<tr><th scope="col">What the safety costs</th><th scope="col" class="n">Before</th><th scope="col" class="n">After</th></tr>
+<tr><td>Starting a check (your tests' own time comes on top)</td><td class="n">0.01 s</td><td class="n">0.6 to 1 s</td></tr>
+<tr><td>16 simulated tasks, start to landed</td><td class="n">57 s</td><td class="n">69 s</td></tr>
+</table></div>
+
+<h2>How many AI coding agents can one PC run at once?</h2>
+<p>Expect 1 to 4 workers on a 16 GB laptop with 1.4 to 2.5 GB of memory free. That is calculated from free memory, not measured with real workers. These are the limits you would hit, in order:</p>
+<div class="card">
+<ol>
+<li><strong>Memory.</strong> With 1.4 to 2.5 GB free, expect 1 to 4 workers. windlass waits rather than overloading the PC. Closing other apps helps most.</li>
+<li><strong>Your AI plan.</strong> windlass now stops starting Claude work at 70% of the 5-hour window and 90% of the week. It starts with one Claude worker until it has seen your real usage, which takes seconds.</li>
+<li><strong>Many projects at once.</strong> Git work happens one step at a time. Running projects side by side finished the same simulated work in 25 s instead of 57 s, so this is the best next improvement.</li>
+</ol>
+</div>
+
+<h2>Which AI coding agents work with windlass?</h2>
+<p>Claude Code, Codex, Antigravity and OpenCode each completed a real task inside windlass. Grok could not finish because the test account had no credits.</p>
+<div class="card scroll"><table>
+<tr><th scope="col">Agent</th><th scope="col">Result</th><th scope="col">Note</th></tr>
+<tr><td>Claude Code</td><td class="tag g"><i></i>Landed real work</td><td>The only one also tested as the main session you talk to (before the patches).</td></tr>
+<tr><td>Codex</td><td class="tag g"><i></i>Landed real work</td><td>Sandboxed. windlass commits for it.</td></tr>
+<tr><td>Antigravity</td><td class="tag g"><i></i>Landed real work</td><td>Use <code>agy</code>, not Gemini CLI. windlass commits for it.</td></tr>
+<tr><td>OpenCode</td><td class="tag g"><i></i>Landed real work</td><td>Worked only after the two fixes described below. Its default model failed on the test PC, so use <code>opencode:opencode/big-pickle</code>.</td></tr>
+<tr><td>Grok</td><td class="tag m"><i></i>Out of credits</td><td>Did a small task on its own earlier. Inside windlass, the empty account is reported and not retried.</td></tr>
+</table></div>
+<p class="note">The two OpenCode fixes: it worked in the wrong folder, and it gave up when it could not open a file that its instructions mentioned.</p>
+
+<h2>What was not tested?</h2>
+<div class="card"><ul>
+<li>Real GitHub pull requests.</li>
+<li>Attacks using real AI agents. The attack tests use simulated workers.</li>
+<li>Very large repositories and very large diffs.</li>
+<li>Codex, Grok, OpenCode or Antigravity as the main session you talk to.</li>
+</ul></div>
+
+<h2>How was windlass tested?</h2>
+<p>Everything ran on one Windows 10 laptop with a Ryzen 7 4800H, 16 GB of memory and Node 26. The attack tests are <a href="https://github.com/Zoronium/windlass/blob/main/test/security.test.ts">in the repository</a>, so you can run them yourself with <code>npm test</code>.</p>
+<p>Three Claude agents attacked windlass and Codex reviewed its code separately. The patches were written by Codex and finished by Claude Sonnet. A different Sonnet agent wrote the attack tests, and most were confirmed to fail on the old version. The final review and test runs were done in the main session. Review and testing also caught mistakes in the patches themselves, including one that would have made a supervisor crash take all its workers down with it.</p>
+<p>Source code, setup steps and the MIT license: <a href="https://github.com/Zoronium/windlass">github.com/Zoronium/windlass</a>.</p>
+</main></body></html>
