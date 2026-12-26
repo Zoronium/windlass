@@ -1,6 +1,7 @@
 // The live screen for programs: one JSON object per line, read by the Claude Code pane. It only looks.
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Step } from './types.ts'
+import { latestAction } from './watch.ts'
 import type { View } from './watch.ts'
 
 /** A broken pipe only shows when written to, so a quiet feed still writes this often. */
@@ -29,7 +30,7 @@ export async function feed(look: () => Promise<View>, task: string | null, follo
       rows: rows.map((r) => {
         const log = logs.get(r.id)
         if (r.group !== 'active' || !log) return r
-        return { ...r, helpers: log.helpers, latest: log.steps.at(-1)?.text.replace(/\s+/g, ' ').trim().slice(0, 160) ?? null }
+        return { ...r, helpers: log.helpers, latest: latestAction(log.steps)?.slice(0, 160) ?? null }
       }),
     }
     // free memory never holds still, so it alone is no news

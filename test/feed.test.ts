@@ -5,9 +5,10 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { delay, lines, summary, take, transcript } from '../.claude/skills/windlass-view/hooks/view.ts'
+import { delay, failuresAfter, lines, summary, take, transcript } from '../.claude/skills/windlass-view/hooks/view.ts'
 import type { Data, Detail } from '../.claude/skills/windlass-view/hooks/view.ts'
 import { supervisorAlive } from '../src/supervisor.ts'
+import { latestAction } from '../src/watch.ts'
 import { eventually, world } from './world.ts'
 
 const BIN = join(import.meta.dirname, '../bin/windlass.mjs')
@@ -182,5 +183,20 @@ describe('the pane\'s logic', () => {
 
   test('retries wait longer each time, up to a minute', () => {
     assert.deepEqual([0, 1, 2, 9].map(delay), [1000, 2000, 4000, 60_000])
+  })
+
+  test('a feed that prints and dies is not restarted every second for ever', () => {
+    const waits = (...ups: number[]) => {
+      let failures = 0
+      return ups.map((up) => delay((failures = failuresAfter(failures, up) + 1) - 1))
+    }
+    assert.deepEqual(waits(200, 200, 200, 29_999), [1000, 2000, 4000, 8000])
+    assert.deepEqual(waits(200, 200, 30_000, 200), [1000, 2000, 1000, 2000])
+  })
+
+  test('the latest action is what the worker said or did, not what came back', () => {
+    const of = (...kinds: [any, string][]) => latestAction(kinds.map(([kind, text]) => ({ kind, text, at: null, who: null })))
+    assert.equal(of(['says', 'looking'], ['does', '$ npm\n  run lint'], ['error', 'lint failed'], ['thinks', 'hm']), '$ npm run lint')
+    assert.equal(of(['output', 'ok']), null)
   })
 })

@@ -8,7 +8,7 @@ const MAX_STEPS = 2000
 const MAX_TEXT = 20_000
 
 // Cleaned first, so an escape code inside a secret cannot hide it from redact.
-const safe = (text: string) => redact(clean(text)).replaceAll('\t', '    ').trimEnd()
+const safe = (text: string, env?: NodeJS.ProcessEnv) => redact(clean(text), env).replaceAll('\t', '    ').trimEnd()
 
 /** Each call reads what is new. `steps` is a new array only when something was added. */
 export function followLog(agent: Agent, logPath: string): (alive: boolean) => { steps: Step[]; helpers: Helper[] } {
@@ -16,9 +16,11 @@ export function followLog(agent: Agent, logPath: string): (alive: boolean) => { 
   let steps: Step[] = []
   let at = -1
   const add = (found: Step[]) => {
+    // one copy per batch: reading process.env for every step made a 30 MB log take half a minute on Windows
+    const env = { ...process.env }
     const good = found.map((s) => {
-      const text = safe(s.text)
-      return { ...s, who: s.who && safe(s.who), text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n[${text.length - MAX_TEXT} more characters are in the log]` : text }
+      const text = safe(s.text, env)
+      return { ...s, who: s.who && safe(s.who, env), text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n[${text.length - MAX_TEXT} more characters are in the log]` : text }
     }).filter((s) => s.text.trim())
     if (good.length) steps = [...steps, ...good].slice(-MAX_STEPS)
   }

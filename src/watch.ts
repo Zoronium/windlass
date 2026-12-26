@@ -23,6 +23,10 @@ export interface Log {
   /** Everything it said, did and got back, oldest first. */
   steps: Step[]
 }
+/** The last thing the worker said or did, as one line: what it is up to. Output is what came back, so it is left out. */
+export function latestAction(steps: Step[]): string | null {
+  return steps.findLast((s) => s.kind === 'says' || s.kind === 'does')?.text.replace(/\s+/g, ' ').trim() ?? null
+}
 export interface View {
   running: boolean
   paused: string | null

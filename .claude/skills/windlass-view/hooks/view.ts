@@ -75,5 +75,9 @@ export function transcript(detail: Detail): Line[] {
   return out
 }
 
+/** A feed that stayed up this long was working, so its end is a new fault. One that prints and dies is not. */
+const STEADY_MS = 30_000
+export const failuresAfter = (failures: number, upMs: number): number => (upMs >= STEADY_MS ? 0 : failures)
+
 /** How long to wait before starting the feed again. */
 export const delay = (failures: number): number => Math.min(60_000, 1000 * 2 ** Math.min(failures, 6))

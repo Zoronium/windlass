@@ -2,7 +2,7 @@
 // which changes nothing, and worker text goes to the screen as plain text, never to the model.
 import type { EngineInterface, Register } from 'claude-code'
 
-import { delay, lines, summary, take, transcript } from './view.ts'
+import { delay, failuresAfter, lines, summary, take, transcript } from './view.ts'
 import type { Data } from './view.ts'
 
 const PANE = 'crew'
@@ -13,19 +13,24 @@ let trouble: string | null = null
 /** Counts the choices made, so the feed of an earlier one knows to stop. */
 let choice = 0
 let toEnd = false
+/** Closes the task's feed at once; left to itself it would last until its next line. */
+let stop: (() => void) | null = null
 
 function redraw($: EngineInterface) {
-  $.ui.status(trouble ?? summary(data.board))
+  // the warning look is for a fault only: the summary is drawn in the footer below
+  $.ui.status(trouble ?? undefined)
   $.ui.invalidate('ui.render')
 }
 
 /** Reads one feed until `wanted` says stop, starting it again when it fails or ends. */
 async function follow($: EngineInterface, args: string[], wanted: () => boolean) {
   for (let failures = 0; wanted(); ) {
+    const started = await $.clock.now()
     try {
       // the mod sits in <windlass>/.claude/skills/windlass-view
       const root = `${$.plugin.root}/../../..`
       const child = $.process.spawn({ argv: ['node', `${root}/bin/windlass.mjs`, 'feed', '--follow', ...args], cwd: root })
+      if (args.length) stop = () => void child.return({ code: null, signal: null }).catch(() => {})
       const rest = { text: '' }
       for await (const { stream, text } of child) {
         if (!wanted()) return
@@ -33,7 +38,6 @@ async function follow($: EngineInterface, args: string[], wanted: () => boolean)
         let news = false
         for (const line of lines(rest, text)) {
           if (!take(data, line)) continue
-          failures = 0
           if (trouble !== null) [trouble, news] = [null, true]
           news ||= !line.includes('"type":"ping"')
         }
@@ -51,11 +55,14 @@ async function follow($: EngineInterface, args: string[], wanted: () => boolean)
     if (!wanted()) return
     trouble = 'crew view: no feed from windlass, retrying'
     redraw($)
+    failures = failuresAfter(failures, (await $.clock.now()) - started)
     await $.clock.sleep(delay(failures++))
   }
 }
 
 function pick($: EngineInterface, id: string | null) {
+  stop?.()
+  stop = null
   chosen = id
   data.detail = null
   toEnd = id !== null
@@ -88,6 +95,19 @@ export const register: Register = (on) => {
   on('ui.close', { id: PANE }, ($, e, next) => {
     pick($, null)
     return next(e)
+  })
+
+  // A row of its own under whatever the footer already shows; nothing when no work is open.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    const open = trouble === null && summary(data.board)
+    if (!open) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {await next(e)}
+        <Text dimColor wrap="truncate-end">windlass: {open}</Text>
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => {
