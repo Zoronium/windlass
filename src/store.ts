@@ -143,10 +143,10 @@ function parseSetting(key: keyof Settings, value: string): string | number | boo
   return n
 }
 
-export function openStore(home: string = homeDir()): Store {
+export function openStore(home: string = homeDir(), readonly = false): Store {
   const dir = path.resolve(home)
-  fs.mkdirSync(dir, { recursive: true })
-  const db = new DatabaseSync(path.join(dir, 'windlass.db'))
+  if (!readonly) fs.mkdirSync(dir, { recursive: true })
+  const db = new DatabaseSync(path.join(dir, 'windlass.db'), { readOnly: readonly, timeout: readonly ? 100 : 5000 })
 
   const run = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args)
   const get = (sql: string, ...args: SQLInputValue[]): any => db.prepare(sql).get(...args)
@@ -167,36 +167,39 @@ export function openStore(home: string = homeDir()): Store {
   }
 
   try {
-    db.exec('PRAGMA busy_timeout = 5000')
-    // Switching a new file to WAL can report "locked" without waiting out busy_timeout.
-    for (const deadline = Date.now() + 5000; ;) {
-      try {
-        db.exec('PRAGMA journal_mode = WAL')
-        break
-      } catch (e: any) {
-        if ((e.errcode & 0xff) !== 5 || Date.now() > deadline) throw e
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    if (readonly && get('PRAGMA user_version').user_version !== VERSION) throw new WindlassError('unsupported windlass database schema')
+    if (!readonly) {
+      db.exec('PRAGMA busy_timeout = 5000')
+      // Switching a new file to WAL can report "locked" without waiting out busy_timeout.
+      for (const deadline = Date.now() + 5000; ;) {
+        try {
+          db.exec('PRAGMA journal_mode = WAL')
+          break
+        } catch (e: any) {
+          if ((e.errcode & 0xff) !== 5 || Date.now() > deadline) throw e
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+        }
       }
-    }
-    db.exec('PRAGMA foreign_keys = ON')
-    const version = () => get('PRAGMA user_version').user_version as number
-    if (version() !== VERSION) {
-      tx(() => {
-        // Read again under the write lock: another process may have just created it.
-        const found = version()
-        if (found > VERSION) throw new WindlassError(`${dir} was written by a newer windlass (schema ${found})`)
-        if (found === 0) db.exec(`${SCHEMA}PRAGMA user_version = ${VERSION}`)
-      })
+      db.exec('PRAGMA foreign_keys = ON')
+      const version = () => get('PRAGMA user_version').user_version as number
+      if (version() !== VERSION) {
+        tx(() => {
+          // Read again under the write lock: another process may have just created it.
+          const found = version()
+          if (found > VERSION) throw new WindlassError(`${dir} was written by a newer windlass (schema ${found})`)
+          if (found === 0) db.exec(`${SCHEMA}PRAGMA user_version = ${VERSION}`)
+        })
+      }
     }
   } catch (e) {
     db.close()
     throw e
   }
 
-  db.exec('CREATE INDEX IF NOT EXISTS tasks_worktree ON tasks (state) WHERE worktree IS NOT NULL; CREATE INDEX IF NOT EXISTS tasks_recent ON tasks (updatedAt DESC)')
+  if (!readonly) db.exec('CREATE INDEX IF NOT EXISTS tasks_worktree ON tasks (state) WHERE worktree IS NOT NULL; CREATE INDEX IF NOT EXISTS tasks_recent ON tasks (updatedAt DESC)')
 
   // An earlier version kept a running cost total in a fact; drop it and its trigger.
-  if (get(`SELECT 1 FROM sqlite_master WHERE name = 'cost_total_update' UNION ALL SELECT 1 FROM facts WHERE key = 'cost-total'`)) {
+  if (!readonly && get(`SELECT 1 FROM sqlite_master WHERE name = 'cost_total_update' UNION ALL SELECT 1 FROM facts WHERE key = 'cost-total'`)) {
     db.exec("DROP TRIGGER IF EXISTS cost_total_update; DELETE FROM facts WHERE key = 'cost-total'")
   }
 

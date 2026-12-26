@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
+import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { agentFor, agentNames, parseModel } from './agents.ts'
 import { feed } from './feed.ts'
 import * as git from './git.ts'
@@ -19,6 +20,7 @@ import { DEFAULTS, OTHER_WINDOWS_CEILING, WindlassError } from './types.ts'
 import type { Delivery, Kind, News, NewTask, Project, RunReport, Settings, State, Task } from './types.ts'
 import { followLog } from './transcript.ts'
 import { watch } from './watch.ts'
+import { serveFooter } from './footer.ts'
 import type { Log, Row, View } from './watch.ts'
 
 const CLI = 'node bin/windlass.mjs'
@@ -605,7 +607,7 @@ const HINTS: Partial<Record<State, string>> = {
 const following = new Map<number, ReturnType<typeof followLog>>()
 
 /** Everything the live screen shows. `chosen` is the task the captain picked, if any; `keep` holds to it off the list too. */
-async function screen(store: Store, chosen: string | null, keep = false): Promise<View> {
+async function screen(store: Store, chosen: string | null, keep = false, footer = false): Promise<View> {
   const { needs, active, queued, finished } = board(store)
   const settings = store.settings()
   const row = (group: Row['group'], note: (t: Task) => string) => (t: Task): Row => ({
@@ -630,7 +632,7 @@ async function screen(store: Store, chosen: string | null, keep = false): Promis
     const run = store.lastRun(t.id)
     if (!run || logs.has(t.id)) continue
     used.add(run.id)
-    if (!following.has(run.id)) following.set(run.id, followLog(agentFor(t.model, store.home), run.logPath))
+    if (!following.has(run.id)) following.set(run.id, followLog(agentFor(t.model, store.home), run.logPath, footer ? 32 * 1024 : undefined))
     const { steps, helpers } = following.get(run.id)!(run.endedAt === null)
     logs.set(t.id, { run: run.id, steps, helpers: helpers.map((h) => ({ name: h.name, kind: h.kind, note: h.since ? elapsed(h.since) : '' })) })
   }
@@ -653,7 +655,7 @@ async function screen(store: Store, chosen: string | null, keep = false): Promis
   })
   const free = freeMB()
   return {
-    running: await supervisorAlive(store.home), paused: held.join(' ') || null, usage, rows, selected,
+    running: await supervisorAlive(store.home), moving: moving(store), paused: held.join(' ') || null, usage, rows, selected,
     freeMB: free, lowMemory: free - settings.workerMB < settings.reserveMB,
     workers: active.filter((t) => t.state === 'working').length, maxWorkers: settings.maxWorkers, cost: `${money(store.totalCost())} (estimate)`,
     hint: rows.find((r) => r.id === selected)?.group === 'needs' ? HINTS[task!.state] ?? null : null,
@@ -912,6 +914,10 @@ const COMMANDS: Record<string, Command> = {
       await addTasks(store, list as NewTask[])
     },
   },
+  footer: {
+    usage: 'footer', about: 'Serve the read-only Codex status line over stdio.', max: 0,
+    run: () => serveFooter(),
+  },
   status: {
     usage: 'status [id] [--json] [--watch]', about: 'Open work, or everything about one task.', max: 1,
     options: { json: flag, watch: flag },
@@ -1165,6 +1171,7 @@ async function main(argv: string[]): Promise<void> {
   if (parsed.positionals.length > command.max) {
     throw new WindlassError(`too many arguments (quote text with spaces): ${CLI} ${command.usage}`)
   }
+  if (name === 'footer') return serveFooter()
   // A guard rail against mistakes and injected text, not a security boundary.
   const readonly = ['status', 'feed', 'diff', 'log', 'agents', 'doctor', 'news'].includes(name)
     || (name === 'project' && parsed.positionals[0] === 'list')
@@ -1183,8 +1190,27 @@ process.stdout.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code !== 'EPIPE') throw e
 })
 
-main(process.argv.slice(2)).catch((e) => {
-  if (e instanceof WindlassError) process.stderr.write(`${oneLine(redact(e.message), 4000)}\n`)
-  else process.stderr.write(`${e?.stack ?? e}\n`)
-  process.exitCode = 1
-})
+if (!isMainThread && workerData?.footer) {
+  parentPort!.on('message', async () => {
+    try {
+      if (!fs.existsSync(path.join(homeDir(), 'windlass.db'))) {
+        parentPort!.postMessage({ view: null })
+        return
+      }
+      const store = openStore(homeDir(), true)
+      try {
+        parentPort!.postMessage({ view: await screen(store, null, false, true) })
+      } finally {
+        store.close()
+      }
+    } catch {
+      parentPort!.postMessage({ error: true })
+    }
+  })
+} else {
+  main(process.argv.slice(2)).catch((e) => {
+    if (e instanceof WindlassError) process.stderr.write(`${oneLine(redact(e.message), 4000)}\n`)
+    else process.stderr.write(`${e?.stack ?? e}\n`)
+    process.exitCode = 1
+  })
+}
