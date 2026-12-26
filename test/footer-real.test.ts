@@ -68,12 +68,39 @@ test('a slow first read is waited for, and a failure keeps the last good view fo
   try {
     assert.deepEqual(await slow.read(), { n: 2000 })
     const good = await flaky.read()
-    assert.deepEqual(await flaky.read(), good)
+    assert.deepEqual(await flaky.read(), { ...good, stale: true })
     await new Promise((done) => setTimeout(done, 1100))
     await assert.rejects(flaky.read())
   } finally {
     slow.close()
     flaky.close()
+  }
+})
+
+test('a held view says it is not updating and drops what workers were doing, until a read is good again', async () => {
+  const view = `{ running: true, paused: null, rows: [
+    ...Array.from({ length: 1 }, (_, i) => ({ id: 'n' + i, group: 'needs', title: 'T', note: 'ready to land' })),
+    { id: 'a', group: 'active', title: 'T', note: 'working 13m' }],
+    logs: new Map([['a', { helpers: [], steps: [{ kind: 'does', text: '$ npm test' }] }]]) }`
+  // the first thread answers once and then never; the one that replaces it answers
+  let made = 0
+  const source = footerReader(() => new Worker(`
+    const { parentPort } = require('node:worker_threads'); let asked = 0
+    parentPort.on('message', () => { if (${made++} || !asked++) parentPort.postMessage({ view: ${view} }) })
+  `, { eval: true }), 1500)
+  const shown = async () => renderFooter(await source.read()).children.map((c) => c.children[0]!)
+  try {
+    const good = await shown()
+    assert.doesNotMatch(good.join('\n'), /not updating/)
+    assert.match(good.join('\n'), /running a command/)
+    const held = await shown()
+    assert.match(held[0]!.slice(0, 42), /^1 needs you · not updating/)
+    // and with a two-figure count
+    assert.match(renderFooter({ stale: true, running: false, moving: true, paused: null, logs: new Map(), rows: Array.from({ length: 12 }, (_, i) => ({ id: `${i}`, group: 'needs', title: 'T', note: 'failed' })) } as unknown as View).children[0]!.children[0]!.slice(0, 42), /^12 need you · not updating · not running/)
+    assert.doesNotMatch(held.join('\n'), /running a command/)
+    assert.deepEqual(await shown(), good)
+  } finally {
+    source.close()
   }
 })
 

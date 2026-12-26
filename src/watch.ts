@@ -32,6 +32,8 @@ export function latestAction(steps: Step[]): string | null {
 export interface View {
   running: boolean
   moving?: boolean
+  /** An old view, shown because reading a new one failed. */
+  stale?: boolean
   paused: string | null
   usage: { name: string; used: number; resets: string | null; stop: number }[]
   freeMB: number

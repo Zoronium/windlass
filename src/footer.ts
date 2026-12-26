@@ -31,19 +31,21 @@ export function renderFooter(view: View | null, state: any = {}): Tree {
   const used = thread.usage?.context?.used_percentage
   const native = [model, cwd, typeof used === 'number' && Number.isFinite(used) ? `${Math.max(0, Math.min(100, Math.round(100 - used)))}% context left` : ''].filter(Boolean).join(' · ')
   const open = view?.rows.filter((r) => r.group !== 'done') ?? []
-  if (!view || !open.length) return { type: 'col', props: { gap: 0 }, children: [line(native)] }
+  const old = view?.stale ? 'not updating' : ''
+  if (!view || !open.length) return { type: 'col', props: { gap: 0 }, children: [line([old, native].filter(Boolean).join(' · '))] }
   const count = (group: string) => open.filter((r) => r.group === group).length
   const shown = [...open.filter((r) => r.group === 'needs'), ...open.filter((r) => r.group === 'active')]
   const needs = count('needs')
   const moving = view.moving ?? open.some((r) => r.group === 'active' || r.group === 'waiting')
   const warning = view.paused ? 'paused' : !view.running && moving ? 'not running' : ''
   // Most important first, and short: a narrow window clips the end of the line.
-  const head = [needs && `${needs} ${needs === 1 ? 'needs' : 'need'} you`, warning,
+  const head = [needs && `${needs} ${needs === 1 ? 'needs' : 'need'} you`, old, warning,
     count('active') && `${count('active')} working`, count('waiting') && `${count('waiting')} waiting`,
     shown.length > 2 && `+${shown.length - 2} more`, native]
   const children = [line(head.filter(Boolean).join(' · '))]
   for (const row of shown.slice(0, 2)) {
-    const phrase = row.group === 'active' ? doing(view.logs.get(row.id)) : ''
+    // what it was doing is the part most likely to be wrong by now
+    const phrase = row.group === 'active' && !view.stale ? doing(view.logs.get(row.id)) : ''
     // why it is here comes first: a narrow window clips the end
     children.push(line([fit(safe(row.note), 70), fit(safe(row.title), 70), phrase].filter(Boolean).join(' · ')))
   }
@@ -94,7 +96,7 @@ export function footerReader(makeWorker = () => new Worker(new URL('./cli.ts', i
         failing ??= Date.now()
         if (!good || Date.now() - failing >= hold) throw e
       }
-      return good.view
+      return failing === null || !good.view ? good.view : { ...good.view, stale: true }
     },
     close() { if (worker) void worker.terminate() },
   }
