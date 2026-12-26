@@ -7,10 +7,15 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { delay, failuresAfter, lines, summary, take, transcript } from '../.claude/skills/windlass-view/hooks/view.ts'
 import type { Data, Detail } from '../.claude/skills/windlass-view/hooks/view.ts'
+import { agentFor } from '../src/agents.ts'
+import { feed as send } from '../src/feed.ts'
 import { supervisorAlive } from '../src/supervisor.ts'
+import { followLog } from '../src/transcript.ts'
 import { latestAction } from '../src/watch.ts'
+import type { View } from '../src/watch.ts'
 import { eventually, world } from './world.ts'
 
+const claude = agentFor('claude', import.meta.dirname)
 const BIN = join(import.meta.dirname, '../bin/windlass.mjs')
 const said = (text: string) => ({ type: 'assistant', message: { content: [{ type: 'text', text }] } })
 const ran = (command: string) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }] } })
@@ -177,8 +182,35 @@ describe('the pane\'s logic', () => {
       ['● hi', 'helper: helper one', '● yo', 'the worker again', '● done'])
     const long = transcript(detail(Array.from({ length: 10 }, (_, i) => step(`${i}`.repeat(20_000)))))
     assert.ok(long.reduce((n, l) => n + l.text.length, 0) < 61_000)
-    assert.match(long[0]!.text, /^8 earlier steps/)
+    assert.match(long[0]!.text, /^Earlier steps are not shown here\./)
     assert.ok(long.at(-1)!.text.startsWith('● 999'))
+  })
+
+  test('the note on missing steps appears only when some are, whoever left them out', async (t) => {
+    const w = world(t)
+    const shown = async (count: number, maxBytes?: number) => {
+      const logPath = join(w.dir, `${count}-${maxBytes}.jsonl`)
+      writeFileSync(logPath, Array.from({ length: count }, (_, i) => `${JSON.stringify(said(`s${i}`))}\n`).join(''))
+      const log = followLog(claude, logPath, maxBytes)(false)
+      const data: Data = { board: null, detail: null }
+      const view = { rows: [], logs: new Map([['a', { ...log, helpers: [] }]]), selected: 'a', hint: null, words: null } as unknown as View
+      await send(async () => view, 'a', false, { on: () => {}, write: (line: string) => take(data, line) } as any)
+      const noted = transcript(data.detail!).filter((l) => l.text.startsWith('Earlier steps are not shown here.'))
+      return [data.detail!.steps.length, noted.length]
+    }
+    assert.deepEqual(await shown(1000), [1000, 0])
+    assert.deepEqual(await shown(1001), [1000, 1])
+    assert.deepEqual(await shown(2002), [1000, 1])
+    // the size limit leaves so few that the pane itself drops none
+    const [kept, noted] = await shown(100, 1000)
+    assert.ok(kept! > 0 && kept! < 100)
+    assert.equal(noted, 1)
+    // and the feed says so for its own limit on steps, not only the pane
+    const logPath = join(w.dir, 'many.jsonl')
+    writeFileSync(logPath, Array.from({ length: 2001 }, () => `${JSON.stringify(said('s'))}\n`).join(''))
+    assert.equal(followLog(claude, logPath)(false).cut, true)
+    writeFileSync(logPath, Array.from({ length: 2000 }, () => `${JSON.stringify(said('s'))}\n`).join(''))
+    assert.equal(followLog(claude, logPath)(false).cut, false)
   })
 
   test('retries wait longer each time, up to a minute', () => {

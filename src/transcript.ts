@@ -10,11 +10,12 @@ const MAX_TEXT = 20_000
 // Cleaned first, so an escape code inside a secret cannot hide it from redact.
 const safe = (text: string, env?: NodeJS.ProcessEnv) => redact(clean(text), env).replaceAll('\t', '    ').trimEnd()
 
-/** Each call reads what is new. `steps` is a new array only when something was added. */
-export function followLog(agent: Agent, logPath: string, maxBytes = MAX_BYTES): (alive: boolean) => { steps: Step[]; helpers: Helper[] } {
+/** Each call reads what is new. `steps` is a new array only when something was added; `cut` says earlier ones are missing. */
+export function followLog(agent: Agent, logPath: string, maxBytes = MAX_BYTES): (alive: boolean) => { steps: Step[]; helpers: Helper[]; cut: boolean } {
   const reader = agent.follow?.()
   let steps: Step[] = []
   let at = -1
+  let missing = false
   const add = (found: Step[]) => {
     // one copy per batch: reading process.env for every step made a 30 MB log take half a minute on Windows
     const env = { ...process.env }
@@ -22,6 +23,7 @@ export function followLog(agent: Agent, logPath: string, maxBytes = MAX_BYTES): 
       const text = safe(s.text, env)
       return { ...s, who: s.who && safe(s.who, env), text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n[${text.length - MAX_TEXT} more characters are in the log]` : text }
     }).filter((s) => s.text.trim())
+    missing ||= steps.length + good.length > MAX_STEPS
     if (good.length) steps = [...steps, ...good].slice(-MAX_STEPS)
   }
 
@@ -37,6 +39,7 @@ export function followLog(agent: Agent, logPath: string, maxBytes = MAX_BYTES): 
       let cut = false
       // ponytail: a huge log starts at its last 32 MB; page backwards if anyone needs the beginning
       if (at < 0 || size - at > maxBytes) [at, cut] = [Math.max(0, size - maxBytes), size > maxBytes]
+      missing ||= cut
       const buffer = Buffer.alloc(size - at)
       const got = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, at))
       const end = got.lastIndexOf(10) + 1 // a line still being written waits for the next call
@@ -66,6 +69,6 @@ export function followLog(agent: Agent, logPath: string, maxBytes = MAX_BYTES): 
         add(activity.map((text) => ({ kind: 'says', text, at: null, who: null })))
       }
     }
-    return { steps, helpers: alive ? (reader?.helpers() ?? []).map((h) => ({ ...h, name: safe(h.name) })) : [] }
+    return { steps, cut: missing, helpers: alive ? (reader?.helpers() ?? []).map((h) => ({ ...h, name: safe(h.name) })) : [] }
   }
 }

@@ -12,7 +12,7 @@ export interface Row {
   latest?: string | null
 }
 export interface Board { paused: string | null; rows: Row[] }
-export interface Detail { id: string; run: number | null; steps: Step[]; dropped: number; words: string | null; hint: string | null }
+export interface Detail { id: string; run: number | null; steps: Step[]; dropped: number; cut?: boolean; words: string | null; hint: string | null }
 export interface Data { board: Board | null; detail: Detail | null }
 
 const KEPT = 1000
@@ -31,7 +31,7 @@ export function take(data: Data, line: string): boolean {
     const old = !msg.reset && data.detail?.id === msg.id ? data.detail : null
     const steps = [...(old?.steps ?? []), ...msg.steps]
     const over = Math.max(0, steps.length - KEPT)
-    data.detail = { id: msg.id, run: msg.run, steps: steps.slice(over), dropped: (old?.dropped ?? 0) + over, words: msg.words, hint: msg.hint }
+    data.detail = { id: msg.id, run: msg.run, steps: steps.slice(over), dropped: (old?.dropped ?? 0) + over, cut: msg.cut === true, words: msg.words, hint: msg.hint }
   } else return msg.type === 'ping'
   return true
 }
@@ -62,8 +62,8 @@ export function transcript(detail: Detail): Line[] {
   let from = steps.length
   for (let used = 0; from > 0; from--) if ((used += steps[from - 1]!.text.length + 2) > ROOM && from < steps.length) break
   const out: Line[] = []
-  const unseen = detail.dropped + from
-  if (unseen) out.push({ text: `${unseen} earlier steps are not shown here. \`windlass log\` has the run.`, dim: true })
+  // no number: the feed may have left out steps before these were counted
+  if (detail.cut || detail.dropped || from) out.push({ text: 'Earlier steps are not shown here. `windlass log` has the run.', dim: true })
   for (let i = from; i < steps.length; i++) {
     const step = steps[i]!
     if (step.who !== (i > from ? steps[i - 1]!.who : null)) out.push({ text: step.who ? `helper: ${step.who}` : 'the worker again', color: 'warning', bold: true })

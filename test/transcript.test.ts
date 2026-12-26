@@ -20,7 +20,7 @@ const brief = (steps: { kind: string; text: string; who: string | null }[]) => s
 
 test('a Claude log becomes steps, with helpers told apart and listed while they run', (t) => {
   const { read, write } = log(t, 'claude')
-  assert.deepEqual(read(true), { steps: [], helpers: [] })
+  assert.deepEqual(read(true), { steps: [], helpers: [], cut: false })
   write(
     said([{ type: 'thinking', thinking: '' }, { type: 'thinking', thinking: 'A plan.' }, { type: 'text', text: 'Starting.' }]),
     said([call('b', 'Bash', { command: 'cd /c/x/.windlass/wt/join; npm test', description: 'Run the tests' })]),

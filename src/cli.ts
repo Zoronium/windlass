@@ -636,8 +636,8 @@ async function screen(store: Store, chosen: string | null, { keep = false, tail 
     if (!run || logs.has(t.id)) continue
     used.add(run.id)
     if (!following.has(run.id)) following.set(run.id, followLog(agentFor(t.model, store.home), run.logPath, tail))
-    const { steps, helpers } = following.get(run.id)!(run.endedAt === null)
-    logs.set(t.id, { run: run.id, steps, helpers: helpers.map((h) => ({ name: h.name, kind: h.kind, note: h.since ? elapsed(h.since) : '' })) })
+    const { steps, helpers, cut } = following.get(run.id)!(run.endedAt === null)
+    logs.set(t.id, { run: run.id, cut, steps, helpers: helpers.map((h) => ({ name: h.name, kind: h.kind, note: h.since ? elapsed(h.since) : '' })) })
   }
   for (const id of following.keys()) if (!used.has(id)) following.delete(id)
 

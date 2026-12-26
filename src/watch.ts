@@ -18,6 +18,8 @@ export interface Row {
 export interface Log {
   /** The run it was read from. */
   run?: number
+  /** Earlier steps are missing from `steps`. */
+  cut?: boolean
   /** What it has running right now besides itself. */
   helpers: { name: string; kind: string; note: string }[]
   /** Everything it said, did and got back, oldest first. */

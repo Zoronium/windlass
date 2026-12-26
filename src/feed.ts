@@ -45,8 +45,9 @@ export async function feed(look: () => Promise<View>, task: string | null, follo
       // start over for a new run, or when what was sent is no longer there
       const reset = (log?.run ?? null) !== run || (last !== undefined && at < 0)
       const fresh = reset ? steps : steps.slice(at + 1)
-      const said = JSON.stringify([words, hint])
-      if (reset || fresh.length || said !== about) send({ type: 'steps', id: task, run: log?.run ?? null, reset, steps: fresh, words, hint })
+      const cut = log?.cut ?? false
+      const said = JSON.stringify([words, hint, cut])
+      if (reset || fresh.length || said !== about) send({ type: 'steps', id: task, run: log?.run ?? null, reset, steps: fresh, cut, words, hint })
       ;[run, last, about] = [log?.run ?? null, steps.at(-1), said]
     }
 
