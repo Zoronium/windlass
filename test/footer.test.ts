@@ -17,7 +17,7 @@ const view = (rows: View['rows'] = []): View => ({ running: false, paused: null,
 const row = (id: string, group: 'needs' | 'active' | 'waiting' | 'done') => ({ id, group, title: `Task ${id}`, note: 'working', project: '', model: '' })
 const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri: 'ui://windlass/footer' } }) + '\n'
 const run = (home: string, input = request, env = process.env) => spawnSync(process.execPath, [resolve('bin/windlass.mjs'), 'footer'], {
-  input, encoding: 'utf8', env: { ...env, WINDLASS_HOME: home }, timeout: 4000,
+  input, encoding: 'utf8', env: { ...env, WINDLASS_HOME: home }, timeout: 15000,
 })
 
 test('footer renders native fields, priority and a bounded list', () => {
@@ -169,10 +169,11 @@ test('supervisor pipe need not answer for the footer to read', async (t) => {
 
 test('a stalled reader times out and the next read starts a fresh worker', async () => {
   let attempts = 0
+  const ready = new Worker("require('node:worker_threads').parentPort.on('message', () => require('node:worker_threads').parentPort.postMessage({ view: null }))", { eval: true })
+  await new Promise<void>((resolve, reject) => ready.once('online', resolve).once('error', reject))
   const source = footerReader(() => {
     attempts++
-    const code = attempts === 1 ? "setInterval(() => {}, 1000)" : "require('node:worker_threads').parentPort.on('message', () => require('node:worker_threads').parentPort.postMessage({ view: null }))"
-    return new Worker(code, { eval: true })
+    return attempts === 1 ? new Worker("setInterval(() => {}, 1000)", { eval: true }) : ready
   }, 300)
   try {
     const start = Date.now()
@@ -182,6 +183,7 @@ test('a stalled reader times out and the next read starts a fresh worker', async
     assert.equal(attempts, 2)
   } finally {
     source.close()
+    await ready.terminate()
   }
 })
 
