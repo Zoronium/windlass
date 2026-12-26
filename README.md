@@ -44,9 +44,9 @@ For a custom windlass home, put `--env WINDLASS_HOME=<path>` before `--` in the 
 
     codex mcp add windlass --env WINDLASS_HOME=D:\windlass-home -- node D:\windlass\bin\windlass.mjs footer
 
-The provider replaces Codex's own footer and appears in every folder where you use Codex. It shows a summary and up to two tasks, not their full work. If it says "Status line failed", restart Codex. This was tested on Codex 0.180.0.
+The provider replaces Codex's own footer and appears in every folder where you use Codex. It shows a summary and up to two tasks, not their full work. Task titles are shown as written, so do not put a secret in one. `not updating` means reading failed and you are seeing the last known view. If it says "Status line failed", restart Codex. This was tested on Codex 0.180.0.
 
-Both views only display information and use no model tokens. Each open session uses about 40–65 MB for its viewer. Opening a task in the Claude pane starts another feed, and a very long log can use more memory while it is read.
+Both views only display information and use no model tokens. Each open session uses about 40–100 MB for its viewer. Opening a task in the Claude pane starts another feed, and a very long log can use more memory while it is read.
 
 ## Which agents work
 
@@ -126,8 +126,8 @@ Run `windlass set` to list them, and `windlass set <key> <value>` to change one.
     npm install
     npm test
     npm run typecheck
-
-The optional evaluation commands `npm run eval -- --fake` and `npm run eval` are not available in this checkout: the evaluation and its npm script have not yet been added. The fake evaluation uses no model; the real one runs Claude and Codex workers and uses your allowance.
+    npm run eval -- --fake   # checks the live views; no model
+    npm run eval             # the same with real Claude and Codex workers; uses your allowance
 
 The design is in `docs/DESIGN.md`.
 
