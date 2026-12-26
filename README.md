@@ -22,13 +22,31 @@ You need Windows 10 or 11, Node 24 or newer, git, and at least one coding agent 
 
    The project must be a git repository with at least one commit. For a new folder, run `git init` and make a first commit.
 
-4. To watch the crew work, open a second terminal in the windlass folder:
+4. Watch the crew in Claude Code or Codex as described below. With any agent, you can also open a second terminal in the windlass folder and run:
 
        node bin/windlass.mjs status --watch
 
-   Press Enter on a task to see everything its worker thought, said and did.
+   Press Enter on a task to see its available transcript.
 
 In the rest of this README, `windlass` means `node bin/windlass.mjs`, run from the windlass folder. From another folder, use the full path, such as `node D:\windlass\bin\windlass.mjs status`.
+
+## Watching the crew
+
+**Claude Code.** There is nothing else to install. Start Claude Code in the windlass folder and trust the folder. A line under the prompt shows open work; it appears in the terminal only. Type `/crew` to open the pane. Use Tab and Enter to choose a worker, Esc to go back or close the pane, and `n` to jump to the newest step. In a wide terminal, `/tui fullscreen` puts the pane beside the chat. Mods require Claude Code 2.1.287 or later; this view was tested on 2.1.358.
+
+**Codex.** Register the footer using the full path to your windlass folder:
+
+    codex mcp add windlass -- node D:\windlass\bin\windlass.mjs footer
+
+Restart Codex, type `/statusline`, choose "Choose a status line provider", then "Windlass crew". To return to the default, use the same menu and choose "Default status line". After selecting the default, remove the provider with `codex mcp remove windlass`.
+
+For a custom windlass home, put `--env WINDLASS_HOME=<path>` before `--` in the add command. For example:
+
+    codex mcp add windlass --env WINDLASS_HOME=D:\windlass-home -- node D:\windlass\bin\windlass.mjs footer
+
+The provider replaces Codex's own footer and appears in every folder where you use Codex. It shows a summary and up to two tasks, not their full work. If it says "Status line failed", restart Codex. This was tested on Codex 0.180.0.
+
+Both views only display information and use no model tokens. Each open session uses about 40–65 MB for its viewer. Opening a task in the Claude pane starts another feed, and a very long log can use more memory while it is read.
 
 ## Which agents work
 
@@ -77,6 +95,8 @@ Only Claude Code wakes up by itself when a background command exits, so it hears
 
 A check runs code an AI wrote, with your Windows rights, before you have approved that code, so a hostile worker could still get past your approval. Use windlass only on repositories you trust, or inside a virtual machine. Commands that change something are refused inside a worker; that is a guard rail, not a security boundary. Codex workers run in Codex's sandbox, but their checks do not.
 
+`/crew`, `status --watch` and `log` show what workers write. They hide matching secrets set in the environment where you open them, but a secret known only to the shell that started the supervisor can appear in full. Only environment variables with names containing `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL` or `KEY` and values at least eight characters long are hidden. The Codex footer shows no worker text.
+
 The [security and performance report](https://advaitjain.com/windlass/) lists the attacks tried, what was fixed, and the limits measured.
 
 ## Everyday words
@@ -106,6 +126,8 @@ Run `windlass set` to list them, and `windlass set <key> <value>` to change one.
     npm install
     npm test
     npm run typecheck
+
+The optional evaluation commands `npm run eval -- --fake` and `npm run eval` are not available in this checkout: the evaluation and its npm script have not yet been added. The fake evaluation uses no model; the real one runs Claude and Codex workers and uses your allowance.
 
 The design is in `docs/DESIGN.md`.
 

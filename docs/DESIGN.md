@@ -18,7 +18,7 @@ Not goals: remote machines, a hosted service, a web UI. No feature exists until 
 
 1. **Port the bash scripts to PowerShell.** Rejected. Most of that code exists to read other programs' terminal screens. Porting it ports the problem.
 2. **Drive interactive terminals through ConPTY.** Rejected for the same reason: still screen reading.
-3. **Run agents headless and read their structured event log. Chosen.** `claude -p --output-format stream-json` writes one JSON event per line and ends with a typed result. Trade-off: you follow a worker through `windlass log`, not by typing in its window; you steer it with a message instead.
+3. **Run agents headless and read their structured event log. Chosen.** `claude -p --output-format stream-json` writes one JSON event per line and ends with a typed result. You can follow workers in the Claude pane, the Codex footer, `status --watch`, or `log`; you steer them with a message rather than typing in their windows.
 
 ## Measured on the target PC (16 threads, 16 GB, one tiny task each)
 
@@ -55,8 +55,15 @@ State lives in `%USERPROFILE%\.windlass` (override: `WINDLASS_HOME`), never insi
 | `src/toast.ts` | one desktop notification | WinRT |
 | `src/forge.ts` | landing a task as a pull request, through `gh` (`delivery` `pr`) | `gh`'s output and CI states |
 | `src/safety.ts` | what is printed from workers and logs, secrets in it, and which programs run | control characters, relative PATH entries |
+| `src/transcript.ts` | follows a worker log and cleans its steps | incremental reads, limits and agent event formats |
+| `src/watch.ts` | the terminal watch screen and shared view types | terminal layout and scrolling |
+| `src/feed.ts` | the live JSON-lines crew feed | change detection and follow mode |
+| `src/footer.ts` | the Codex status-line provider | MCP protocol and bounded reads |
+| `.claude/skills/windlass-view/` | the Claude Code status line and `/crew` pane | feed lifecycle, pane rendering and navigation |
 | `src/supervisor.ts` | `tick()`: reconcile, verify, land, admit | everything above |
 | `src/cli.ts` | the commands | |
+
+The native views display windlass workers as data, not as fake agent rows: workers are separate programs, and a native row would not control one. The Codex footer shows no worker text because Codex starts it with a short environment that may omit secrets known to the worker. The views do not change tasks or mark news as seen. The footer opens the store read-only; the feed uses the normal store opener, which can create or migrate the database when needed.
 
 ## Rules the code must hold
 
