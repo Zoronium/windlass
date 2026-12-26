@@ -9,7 +9,8 @@
   "bin": { "windlass": "bin/windlass.mjs" },
   "scripts": {
     "test": "node --test --test-concurrency=4 \"test/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eval": "node test/eval.ts"
   },
   "devDependencies": { "@types/node": "^24.0.0", "typescript": "^5.9.0" }
 }

@@ -63,7 +63,7 @@ export function footerReader(makeWorker = () => new Worker(new URL('./cli.ts', i
     worker ??= makeWorker()
     const current = worker
     return new Promise((resolve, reject) => {
-      const finish = (error: boolean, view?: View | null) => {
+      const finish = (error: string | null, view?: View | null) => {
         clearTimeout(timer)
         current.off('message', message)
         current.off('error', fail)
@@ -71,12 +71,12 @@ export function footerReader(makeWorker = () => new Worker(new URL('./cli.ts', i
         if (error) {
           worker = null
           void current.terminate()
-          reject(new Error('footer read failed'))
+          reject(new Error(error))
         } else resolve(view ?? null)
       }
-      const message = (result: { view?: View | null; error?: boolean }) => finish(!!result.error, result.view)
-      const fail = () => finish(true)
-      const timer = setTimeout(fail, timeout)
+      const message = (result: { view?: View | null; error?: string }) => finish(result.error ?? null, result.view)
+      const fail = (e?: unknown) => finish(e instanceof Error ? e.message : `the reading thread exited (${e})`)
+      const timer = setTimeout(() => finish(`no answer in ${timeout} ms`), timeout)
       current.once('message', message)
       current.once('error', fail)
       current.once('exit', fail)
@@ -89,6 +89,8 @@ export function footerReader(makeWorker = () => new Worker(new URL('./cli.ts', i
         good = { view: await fresh() }
         failing = null
       } catch (e) {
+        // stderr, as stdout is the protocol: a held view would otherwise hide that anything went wrong
+        process.stderr.write(`windlass footer read failed: ${safe((e as Error).message)}\n`)
         failing ??= Date.now()
         if (!good || Date.now() - failing >= hold) throw e
       }

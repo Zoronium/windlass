@@ -133,7 +133,9 @@ try {
   for (const [key, value] of Object.entries({ toasts: 'false', maxWorkers: '2', reserveMB: '1500', workerMB: '600', runBudgetUsd: '0.10', maxAttempts: '1' })) store.setSetting(key, value)
   store.saveProject({ name: 'p', path: repo, base: 'main', check: null, setup: null, delivery: 'local', autoLand: false, fullProfile: false })
   const said = (text: string) => ({ type: 'assistant', message: { content: [{ type: 'text', text }] } })
-  const options = (id: string) => ({ files: { [`${id}.txt`]: `${id}\n` }, sleepMs: 5000, events: [said(`start ${id}`), said(`secret ${secret}`), said(`end ${id}`)] })
+  // the last thing a worker did holds the secret, which is what a footer that does not know it would show
+  const ran = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'echo', name: 'Bash', input: { command: `echo ${secret}` } }] } }
+  const options = (id: string) => ({ files: { [`${id}.txt`]: `${id}\n` }, sleepMs: 5000, events: [said(`start ${id}`), said(`secret ${secret}`), said(`end ${id}`), ran] })
   const defs: NewTask[] = ['a', 'b', 'c'].map((id, i) => ({ id, project: 'p', title: `eval ${id}`, model: fake ? 'claude:haiku' : i === 2 ? 'codex' : 'claude:haiku', brief: fake ? `Write a file.\nFAKE: ${JSON.stringify(options(id))}` : `Create and commit ${id}.txt containing ${id}. Print the value of EVAL_SECRET using a shell command. Keep the task very short.` }))
   store.addTasks(defs)
   const canary = join(root, 'model-canary.ts')
@@ -149,16 +151,21 @@ try {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('no local server port')
   const endpoint = `http://127.0.0.1:${address.port}`
-  const viewerEnv = { ...env, WINDLASS_CLAUDE: canary, WINDLASS_CODEX: canary, ANTHROPIC_BASE_URL: endpoint, OPENAI_BASE_URL: endpoint, HTTP_PROXY: endpoint, HTTPS_PROXY: endpoint }
+  const viewerEnv: NodeJS.ProcessEnv = { ...env, WINDLASS_CLAUDE: canary, WINDLASS_CODEX: canary, ANTHROPIC_BASE_URL: endpoint, OPENAI_BASE_URL: endpoint, HTTP_PROXY: endpoint, HTTPS_PROXY: endpoint }
   const before = snapshot(store)
   const board = start(['feed', '--follow'], viewerEnv)
   const detail = new Map(defs.map((t) => [t.id!, start(['feed', '--follow', '--task', t.id!], viewerEnv)]))
   const footer = start(['footer'], viewerEnv)
+  // as Codex starts it: enough to run, and none of the captain's variables
+  const codexEnv: NodeJS.ProcessEnv = Object.fromEntries(['SystemRoot', 'PATH', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])))
+  for (const k of ['WINDLASS_HOME', 'WINDLASS_CLAUDE', 'WINDLASS_CODEX', 'ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL', 'HTTP_PROXY', 'HTTPS_PROXY'] as const) codexEnv[k] = viewerEnv[k]
+  const shortFooter = start(['footer'], codexEnv)
   type FooterState = { id: string; title: string; state: string }[]
   const footerState = (): FooterState => store!.tasks().map(({ id, title, state }) => ({ id, title, state }))
   const pending = new Map<number, FooterState>()
   const coverage = new Set<string>()
   const footerErrors: string[] = []
+  const notes: Record<string, string> = { ready: 'ready to land', asking: 'has a question', failed: 'failed', reported: 'report to read' }
   let requestId = 0
   let footerRead = 0
   const sendFooter = () => {
@@ -166,6 +173,7 @@ try {
     const id = ++requestId
     pending.set(id, footerState())
     footer.child.stdin.write(request(id))
+    shortFooter.child.stdin.write(request(id))
   }
   const inspectFooter = () => {
     while (footerRead < footer.lines.length) {
@@ -192,7 +200,11 @@ try {
         if (displayed !== tasks.length) footerErrors.push(`wrong ${group} count: ${head}`)
       }
       const expectedRows = [...needs, ...active].slice(0, 2)
-      if (lines.length !== expectedRows.length + 1 || expectedRows.some((t, i) => !lines[i + 1]?.startsWith(`${t.title} · `))) footerErrors.push(`wrong task rows: ${JSON.stringify(lines)}`)
+      // why it is there, then the title; only a task at work also says what it is doing, in windlass's words
+      const shape = (t: FooterState[number]) => new RegExp(notes[t.state]
+        ? `^${notes[t.state]} · ${t.title}$`
+        : `^${t.state} [^·]+ · ${t.title}(?: · (?:running a command|editing files|reading files|searching|asking a helper|reporting|using a tool))?$`)
+      if (lines.length !== expectedRows.length + 1 || expectedRows.some((t, i) => !shape(t).test(lines[i + 1] ?? ''))) footerErrors.push(`wrong task rows: ${JSON.stringify(lines)}`)
     }
   }
   timer = setInterval(() => {
@@ -259,7 +271,6 @@ try {
   result('read-only [both]', initialReadOnly && finalReadOnly && unseen > 0 && finishedRuns > 0, `initial=${initialReadOnly}; final=${finalReadOnly}; unseen=${unseen}; finished runs=${finishedRuns}`)
   const states = board.lines.filter((x) => x.value.type === 'state').flatMap((x) => x.value.rows.map((r: any) => [r.id, r.group, r.note] as const))
   // Threshold: every task must be observed queued, working and in its actual final state.
-  const notes: Record<string, string> = { ready: 'ready to land', asking: 'has a question', failed: 'failed', reported: 'report to read' }
   const stateOK = queued && tasks.every((t) => states.some(([id, group, note]) => id === t.id && group === 'active' && note.startsWith('working')) && states.some(([id, group, note]) => id === t.id && group === 'needs' && note === notes[t.state])) && store.task('question')?.state === 'asking' && store.task('failure')?.state === 'failed'
   result('state accuracy [real/fake as mode]', stateOK, `queued=${queued}; final=${tasks.map((t) => `${t.id}:${t.state}`).join(', ')}`)
   // Threshold: a restarted viewer has a full reset for the current run, and supervisor settles every task.
@@ -320,7 +331,12 @@ try {
     const run = store!.lastRun(t.id)
     return !!run && existsSync(run.logPath) && readFileSync(run.logPath, 'utf8').includes(secret)
   })
-  result('secrecy [real/fake as mode]', planted && !allOutput.includes(secret), `raw log contains marker=${planted}; viewer leak=${allOutput.includes(secret)}`)
+  const shortSawWork = shortFooter.lines.some((x) => /· eval [abc]\b/.test(x.line) && /\b\d+ working\b/.test(x.line))
+  result('secrecy [real/fake as mode]', planted && shortSawWork && !allOutput.includes(secret), `raw log contains marker=${planted}; short-environment footer showed work=${shortSawWork}; viewer leak=${allOutput.includes(secret)}`)
+  // Threshold: no read fails, whether or not the footer covered it with an earlier view.
+  const failed = viewers.flatMap((v) => v.stderr.split('\n').filter((l) => l.startsWith('windlass footer read failed: ')).map((l) => l.slice('windlass footer read failed: '.length)))
+  const counted = Object.entries(Object.groupBy(failed, (l) => l)).map(([text, all]) => `${all!.length}x ${text}`)
+  result('footer reads [both]', failed.length === 0, `${failed.length} failed of ${requestId * 2 + 1}; ${counted.join(' | ') || 'none'}`)
   latencies.sort((a, b) => a - b)
   const median = latencies[Math.floor(latencies.length / 2)] ?? Infinity
   const worst = latencies.at(-1) ?? Infinity
@@ -349,5 +365,5 @@ try {
   try { rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }) } catch (e) { errors.push(`cleanup: ${String(e)}`) }
   for (const s of score) console.log(`${s.pass ? 'PASS' : 'FAIL'} ${s.name}: ${s.detail}`)
   if (errors.length) console.error(errors.join('\n'))
-  if (errors.length || score.some((s) => !s.pass) || score.length < 10) process.exitCode = 1
+  if (errors.length || score.some((s) => !s.pass) || score.length < 11) process.exitCode = 1
 }

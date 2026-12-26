@@ -1206,8 +1206,8 @@ if (!isMainThread && workerData?.footer) {
       } finally {
         store.close()
       }
-    } catch {
-      parentPort!.postMessage({ error: true })
+    } catch (e: any) {
+      parentPort!.postMessage({ error: `${e.code ?? e.name}: ${e.errstr ?? ''} ${e.message} (errcode ${e.errcode ?? '-'})` })
     }
   })
 } else {
