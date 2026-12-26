@@ -654,7 +654,7 @@ async function screen(store: Store, chosen: string | null, footer = false): Prom
   })
   const free = freeMB()
   return {
-    running: await supervisorAlive(store.home), paused: held.join(' ') || null, usage, rows, selected,
+    running: await supervisorAlive(store.home), moving: moving(store), paused: held.join(' ') || null, usage, rows, selected,
     freeMB: free, lowMemory: free - settings.workerMB < settings.reserveMB,
     workers: active.filter((t) => t.state === 'working').length, maxWorkers: settings.maxWorkers, cost: `${money(store.totalCost())} (estimate)`,
     hint: rows.find((r) => r.id === selected)?.group === 'needs' ? HINTS[task!.state] ?? null : null,

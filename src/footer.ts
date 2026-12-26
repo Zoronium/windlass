@@ -19,20 +19,19 @@ export function renderFooter(view: View | null, state: any = {}): Tree {
   const cwd = typeof thread.workspace?.cwd === 'string' ? thread.workspace.cwd.split(/[\\/]/).filter(Boolean).at(-1) : ''
   const used = thread.usage?.context?.used_percentage
   const native = [model, cwd, typeof used === 'number' && Number.isFinite(used) ? `${Math.max(0, Math.min(100, Math.round(100 - used)))}% context left` : ''].filter(Boolean).join(' · ')
-  const children = [line(native)]
-  if (view) {
-    const open = view.rows.filter((r) => r.group !== 'done')
-    if (open.length) {
-      const count = (group: string) => open.filter((r) => r.group === group).length
-      const shown = [...open.filter((r) => r.group === 'needs'), ...open.filter((r) => r.group === 'active')]
-      const more = shown.length > 1 ? ` · +${shown.length - 1} more` : ''
-      const warning = view.paused ? ` · paused: ${safe(view.paused)}` : !view.running ? ' · supervisor not running' : ''
-      children.push(line(`windlass: ${count('active')} working · ${count('waiting')} waiting · ${count('needs')} need you${more}${warning}`))
-      for (const row of shown.slice(0, 1)) {
-        const latest = view.logs.get(row.id)?.steps.findLast((s) => s.kind === 'says' || s.kind === 'does')?.text
-        children.push(line(`${fit(safe(row.title), 70)} · ${fit(safe(row.note), 70)}${latest ? ` · ${fit(safe(latest), 120)}` : ''}`))
-      }
-    }
+  const open = view?.rows.filter((r) => r.group !== 'done') ?? []
+  if (!view || !open.length) return { type: 'col', props: { gap: 0 }, children: [line(native)] }
+  const count = (group: string) => open.filter((r) => r.group === group).length
+  const shown = [...open.filter((r) => r.group === 'needs'), ...open.filter((r) => r.group === 'active')]
+  const needs = count('needs')
+  const counts = [count('active') && `${count('active')} working`, count('waiting') && `${count('waiting')} waiting`,
+    needs && `${needs} ${needs === 1 ? 'needs' : 'need'} you`, shown.length > 2 && `+${shown.length - 2} more`].filter(Boolean)
+  const moving = view.moving ?? open.some((r) => r.group === 'active' || r.group === 'waiting')
+  const warning = view.paused ? `paused: ${safe(view.paused)}` : !view.running && moving ? 'supervisor not running' : ''
+  const children = [line([warning, ...counts, native].filter(Boolean).join(' · '))]
+  for (const row of shown.slice(0, 2)) {
+    const latest = view.logs.get(row.id)?.steps.findLast((s) => s.kind === 'says' || s.kind === 'does')?.text
+    children.push(line(`${fit(safe(row.title), 70)} · ${fit(safe(row.note), 70)}${latest ? ` · ${fit(safe(latest), 120)}` : ''}`))
   }
   return { type: 'col', props: { gap: 0 }, children }
 }

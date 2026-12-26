@@ -1,11 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import net from 'node:net'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { footerReader, renderFooter } from '../src/footer.ts'
+import { openStore } from '../src/store.ts'
 import { Worker } from 'node:worker_threads'
 import type { View } from '../src/watch.ts'
 import { eventually, world } from './world.ts'
@@ -24,7 +27,7 @@ test('footer renders native fields, priority and a bounded list', () => {
   const tree = renderFooter(view([row('a', 'active'), ...Array.from({ length: 7 }, (_, i) => row(String(i), 'needs')), row('w', 'waiting')]))
   const text = tree.children.map((x) => x.children[0]).join('\n')
   assert.match(text, /1 working.*1 waiting.*7 need you/)
-  assert.match(text, /\+7 more/)
+  assert.match(text, /\+6 more/)
   assert.ok(!text.includes('Task a'))
   assert.ok(Buffer.byteLength(JSON.stringify(tree)) < 65536)
 })
@@ -94,7 +97,7 @@ test('real footer reads queued, working and ready through a real supervisor', as
     await eventually(() => w.task('footer').state === 'working', 'worker to start')
     assert.match(JSON.stringify(read()), /1 working/)
     await eventually(() => w.task('footer').state === 'ready', 'worker to finish', 60000)
-    assert.match(JSON.stringify(read()), /1 need you/)
+    assert.match(JSON.stringify(read()), /1 needs you/)
   } finally {
     supervisor.kill()
   }
@@ -121,10 +124,6 @@ test('locked and incompatible databases return a valid response quickly', () => 
     rmSync(dir, { recursive: true, force: true })
   }
 })
-import { createHash } from 'node:crypto'
-import net from 'node:net'
-import { openStore } from '../src/store.ts'
-
 test('read-only footer reads WAL while open and after close without changing content', () => {
   const dir = mkdtempSync(join(tmpdir(), 'windlass-wal-'))
   const store = openStore(dir)
@@ -184,4 +183,29 @@ test('a stalled reader times out and the next read starts a fresh worker', async
   } finally {
     source.close()
   }
+})
+
+
+test('supervisor warning only appears when work can move', () => {
+  const waitingForUser = view([row('question', 'needs')])
+  waitingForUser.moving = false
+  const quiet = JSON.stringify(renderFooter(waitingForUser))
+  assert.match(quiet, /1 needs you/)
+  assert.doesNotMatch(quiet, /supervisor not running/)
+  const queued = view([row('queue', 'waiting')])
+  queued.moving = true
+  assert.match(JSON.stringify(renderFooter(queued)), /supervisor not running/)
+  const blocked = view([row('blocked', 'waiting')])
+  blocked.moving = false
+  assert.doesNotMatch(JSON.stringify(renderFooter(blocked)), /supervisor not running/)
+})
+
+test('first row prioritizes warning and counts; tasks prioritize needs and cap at two', () => {
+  const v = view([row('a', 'active'), row('b', 'active'), row('n', 'needs'), row('w', 'waiting')])
+  v.moving = true
+  const lines = renderFooter(v, { thread: { model: { display_name: 'Model' } } }).children.map((x) => x.children[0]!)
+  assert.match(lines[0]!, /^supervisor not running · 2 working · 1 waiting · 1 needs you · \+1 more · Model/)
+  assert.match(lines[1]!, /Task n/)
+  assert.match(lines[2]!, /Task a/)
+  assert.equal(lines.length, 3)
 })

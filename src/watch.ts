@@ -23,6 +23,7 @@ export interface Log {
 }
 export interface View {
   running: boolean
+  moving?: boolean
   paused: string | null
   usage: { name: string; used: number; resets: string | null; stop: number }[]
   freeMB: number
