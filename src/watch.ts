@@ -16,6 +16,8 @@ export interface Row {
 }
 /** What one worker is up to, from its log. */
 export interface Log {
+  /** The run it was read from. */
+  run?: number
   /** What it has running right now besides itself. */
   helpers: { name: string; kind: string; note: string }[]
   /** Everything it said, did and got back, oldest first. */

@@ -9,6 +9,8 @@ interface Options {
   crash?: boolean; crashOnce?: boolean; limited?: boolean; resetsInMs?: number; costUsd?: number
   /** Utilization by window name, and how long to stay alive after reporting it. */
   usage?: Record<string, number>; lingerMs?: number
+  /** Transcript events to print as soon as it starts. */
+  events?: object[]
 }
 
 const argv = process.argv.slice(2)
@@ -39,6 +41,7 @@ if (dir) writeFileSync(join(dir, `${sessionId}.json`), JSON.stringify({ options,
 const emit = (event: object) => writeSync(1, `${JSON.stringify({ ...event, session_id: sessionId })}\n`)
 emit({ type: 'system', subtype: 'init', cwd, model: flag('--model') ?? 'fake', permissionMode: 'auto', claude_code_version: '2.1.358' })
 
+for (const event of options.events ?? []) emit(event)
 await new Promise((done) => setTimeout(done, options.sleepMs ?? 0))
 if (options.crash || (options.crashOnce && !previous)) process.exit(1)
 

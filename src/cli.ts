@@ -8,6 +8,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { agentFor, agentNames, parseModel } from './agents.ts'
+import { feed } from './feed.ts'
 import * as git from './git.ts'
 import { freeMB, killTree } from './proc.ts'
 import { answerPrompt, steerPrompt } from './prompts.ts'
@@ -603,8 +604,8 @@ const HINTS: Partial<Record<State, string>> = {
 /** The logs being followed for the live screen, by run. */
 const following = new Map<number, ReturnType<typeof followLog>>()
 
-/** Everything the live screen shows. `chosen` is the task the captain picked, if any. */
-async function screen(store: Store, chosen: string | null): Promise<View> {
+/** Everything the live screen shows. `chosen` is the task the captain picked, if any; `keep` holds to it off the list too. */
+async function screen(store: Store, chosen: string | null, keep = false): Promise<View> {
   const { needs, active, queued, finished } = board(store)
   const settings = store.settings()
   const row = (group: Row['group'], note: (t: Task) => string) => (t: Task): Row => ({
@@ -619,7 +620,7 @@ async function screen(store: Store, chosen: string | null): Promise<View> {
     ...queued.map(row('waiting', (t) => `for ${waitingFor(store, t)}`)),
     ...finished.map(row('done', (t) => `${t.state} ${when(t.updatedAt)}`)),
   ]
-  const selected = rows.find((r) => r.id === chosen)?.id ?? rows[0]?.id ?? null
+  const selected = (keep ? chosen : rows.find((r) => r.id === chosen)?.id) ?? rows[0]?.id ?? null
   const task = selected ? store.task(selected) : null
   const words = task?.state === 'asking' ? task.question : task?.state === 'ready' ? task.summary : null
 
@@ -631,7 +632,7 @@ async function screen(store: Store, chosen: string | null): Promise<View> {
     used.add(run.id)
     if (!following.has(run.id)) following.set(run.id, followLog(agentFor(t.model, store.home), run.logPath))
     const { steps, helpers } = following.get(run.id)!(run.endedAt === null)
-    logs.set(t.id, { steps, helpers: helpers.map((h) => ({ name: h.name, kind: h.kind, note: h.since ? elapsed(h.since) : '' })) })
+    logs.set(t.id, { run: run.id, steps, helpers: helpers.map((h) => ({ name: h.name, kind: h.kind, note: h.since ? elapsed(h.since) : '' })) })
   }
   for (const id of following.keys()) if (!used.has(id)) following.delete(id)
 
@@ -916,6 +917,15 @@ const COMMANDS: Record<string, Command> = {
     options: { json: flag, watch: flag },
     run: (store, [id], f) => status(store, id, f),
   },
+  feed: {
+    usage: 'feed [--follow] [--task <id>]', about: 'The live screen as JSON lines, for programs.', max: 0,
+    options: { follow: flag, task: text },
+    run(store, _a, f) {
+      const id = str(f.task) ?? null
+      if (id !== null) mustTask(store, id)
+      return feed(() => screen(store, id, true), id, !!f.follow)
+    },
+  },
   news: {
     usage: 'news', about: 'Open items in full, 20 at a time, unseen first, and marks them seen.', max: 0,
     run(store) {
@@ -1156,7 +1166,7 @@ async function main(argv: string[]): Promise<void> {
     throw new WindlassError(`too many arguments (quote text with spaces): ${CLI} ${command.usage}`)
   }
   // A guard rail against mistakes and injected text, not a security boundary.
-  const readonly = ['status', 'diff', 'log', 'agents', 'doctor', 'news'].includes(name)
+  const readonly = ['status', 'feed', 'diff', 'log', 'agents', 'doctor', 'news'].includes(name)
     || (name === 'project' && parsed.positionals[0] === 'list')
     || (name === 'set' && parsed.positionals.length === 0)
   if (process.env.WINDLASS_WORKER && !readonly) throw new WindlassError('windlass workers may only use read-only commands')
