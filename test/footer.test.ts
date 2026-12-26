@@ -26,7 +26,7 @@ test('footer renders native fields, priority and a bounded list', () => {
   assert.equal(empty.children.length, 1)
   const tree = renderFooter(view([row('a', 'active'), ...Array.from({ length: 7 }, (_, i) => row(String(i), 'needs')), row('w', 'waiting')]))
   const text = tree.children.map((x) => x.children[0]).join('\n')
-  assert.match(text, /1 working.*1 waiting.*7 need you/)
+  assert.match(text, /7 need you.*1 working.*1 waiting/)
   assert.match(text, /\+6 more/)
   assert.ok(!text.includes('Task a'))
   assert.ok(Buffer.byteLength(JSON.stringify(tree)) < 65536)
@@ -159,7 +159,7 @@ test('supervisor pipe need not answer for the footer to read', async (t) => {
   try {
     const p = run(w.home)
     assert.equal(p.status, 0, p.stderr)
-    assert.doesNotMatch(p.stdout, /unavailable|Supervisor not running/)
+    assert.doesNotMatch(p.stdout, /unavailable|not running/)
   } finally {
     for (const socket of sockets) socket.destroy()
     await new Promise<void>((done) => server.close(() => done()))
@@ -191,21 +191,30 @@ test('supervisor warning only appears when work can move', () => {
   waitingForUser.moving = false
   const quiet = JSON.stringify(renderFooter(waitingForUser))
   assert.match(quiet, /1 needs you/)
-  assert.doesNotMatch(quiet, /supervisor not running/)
+  assert.doesNotMatch(quiet, /not running/)
   const queued = view([row('queue', 'waiting')])
   queued.moving = true
-  assert.match(JSON.stringify(renderFooter(queued)), /supervisor not running/)
+  assert.match(JSON.stringify(renderFooter(queued)), /not running/)
   const blocked = view([row('blocked', 'waiting')])
   blocked.moving = false
-  assert.doesNotMatch(JSON.stringify(renderFooter(blocked)), /supervisor not running/)
+  assert.doesNotMatch(JSON.stringify(renderFooter(blocked)), /not running/)
 })
 
 test('first row prioritizes warning and counts; tasks prioritize needs and cap at two', () => {
   const v = view([row('a', 'active'), row('b', 'active'), row('n', 'needs'), row('w', 'waiting')])
   v.moving = true
   const lines = renderFooter(v, { thread: { model: { display_name: 'Model' } } }).children.map((x) => x.children[0]!)
-  assert.match(lines[0]!, /^supervisor not running · 2 working · 1 waiting · 1 needs you · \+1 more · Model/)
+  assert.match(lines[0]!, /^1 needs you · not running · 2 working · 1 waiting · \+1 more · Model/)
   assert.match(lines[1]!, /Task n/)
   assert.match(lines[2]!, /Task a/)
   assert.equal(lines.length, 3)
+})
+
+test('a narrow window keeps the needs-you count and the warning', () => {
+  const v = view([...Array.from({ length: 12 }, (_, i) => row(`n${i}`, 'needs')), row('a', 'active'), row('w', 'waiting')])
+  v.moving = true
+  const first = () => renderFooter(v).children[0]!.children[0]!.slice(0, 42)
+  assert.match(first(), /^12 need you · not running/)
+  v.paused = 'codex hit its usage limit until 18:00. Tell your first mate "resume".'
+  assert.match(first(), /^12 need you · paused · 1 working/)
 })

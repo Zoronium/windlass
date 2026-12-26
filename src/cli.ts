@@ -606,8 +606,11 @@ const HINTS: Partial<Record<State, string>> = {
 /** The logs being followed for the live screen, by run. */
 const following = new Map<number, ReturnType<typeof followLog>>()
 
-/** Everything the live screen shows. `chosen` is the task the captain picked, if any; `keep` holds to it off the list too. */
-async function screen(store: Store, chosen: string | null, keep = false, footer = false): Promise<View> {
+/**
+ * Everything the live screen shows. `chosen` is the task the captain picked, if any; `keep` holds to it off the list too.
+ * `tail` is how much of the end of a log to read, for a caller in a hurry.
+ */
+async function screen(store: Store, chosen: string | null, { keep = false, tail }: { keep?: boolean; tail?: number } = {}): Promise<View> {
   const { needs, active, queued, finished } = board(store)
   const settings = store.settings()
   const row = (group: Row['group'], note: (t: Task) => string) => (t: Task): Row => ({
@@ -632,7 +635,7 @@ async function screen(store: Store, chosen: string | null, keep = false, footer 
     const run = store.lastRun(t.id)
     if (!run || logs.has(t.id)) continue
     used.add(run.id)
-    if (!following.has(run.id)) following.set(run.id, followLog(agentFor(t.model, store.home), run.logPath, footer ? 32 * 1024 : undefined))
+    if (!following.has(run.id)) following.set(run.id, followLog(agentFor(t.model, store.home), run.logPath, tail))
     const { steps, helpers } = following.get(run.id)!(run.endedAt === null)
     logs.set(t.id, { run: run.id, steps, helpers: helpers.map((h) => ({ name: h.name, kind: h.kind, note: h.since ? elapsed(h.since) : '' })) })
   }
@@ -929,7 +932,7 @@ const COMMANDS: Record<string, Command> = {
     run(store, _a, f) {
       const id = str(f.task) ?? null
       if (id !== null) mustTask(store, id)
-      return feed(() => screen(store, id, true), id, !!f.follow)
+      return feed(() => screen(store, id, { keep: true }), id, !!f.follow)
     },
   },
   news: {
@@ -1199,7 +1202,7 @@ if (!isMainThread && workerData?.footer) {
       }
       const store = openStore(homeDir(), true)
       try {
-        parentPort!.postMessage({ view: await screen(store, null, false, true) })
+        parentPort!.postMessage({ view: await screen(store, null, { tail: 32 * 1024 }) })
       } finally {
         store.close()
       }

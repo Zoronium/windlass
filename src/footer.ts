@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline'
 import { Worker } from 'node:worker_threads'
 import { clean, redact } from './safety.ts'
-import { fit } from './watch.ts'
+import { fit, latestAction } from './watch.ts'
 import type { View } from './watch.ts'
 
 const URI = 'ui://windlass/footer'
@@ -24,13 +24,15 @@ export function renderFooter(view: View | null, state: any = {}): Tree {
   const count = (group: string) => open.filter((r) => r.group === group).length
   const shown = [...open.filter((r) => r.group === 'needs'), ...open.filter((r) => r.group === 'active')]
   const needs = count('needs')
-  const counts = [count('active') && `${count('active')} working`, count('waiting') && `${count('waiting')} waiting`,
-    needs && `${needs} ${needs === 1 ? 'needs' : 'need'} you`, shown.length > 2 && `+${shown.length - 2} more`].filter(Boolean)
   const moving = view.moving ?? open.some((r) => r.group === 'active' || r.group === 'waiting')
-  const warning = view.paused ? `paused: ${safe(view.paused)}` : !view.running && moving ? 'supervisor not running' : ''
-  const children = [line([warning, ...counts, native].filter(Boolean).join(' · '))]
+  const warning = view.paused ? 'paused' : !view.running && moving ? 'not running' : ''
+  // Most important first, and short: a narrow window clips the end of the line.
+  const head = [needs && `${needs} ${needs === 1 ? 'needs' : 'need'} you`, warning,
+    count('active') && `${count('active')} working`, count('waiting') && `${count('waiting')} waiting`,
+    shown.length > 2 && `+${shown.length - 2} more`, native]
+  const children = [line(head.filter(Boolean).join(' · '))]
   for (const row of shown.slice(0, 2)) {
-    const latest = view.logs.get(row.id)?.steps.findLast((s) => s.kind === 'says' || s.kind === 'does')?.text
+    const latest = latestAction(view.logs.get(row.id)?.steps ?? [])
     children.push(line(`${fit(safe(row.title), 70)} · ${fit(safe(row.note), 70)}${latest ? ` · ${fit(safe(latest), 120)}` : ''}`))
   }
   return { type: 'col', props: { gap: 0 }, children }
