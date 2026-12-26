@@ -11,7 +11,7 @@ const MAX_TEXT = 20_000
 const safe = (text: string) => redact(clean(text)).replaceAll('\t', '    ').trimEnd()
 
 /** Each call reads what is new. `steps` is a new array only when something was added. */
-export function followLog(agent: Agent, logPath: string): (alive: boolean) => { steps: Step[]; helpers: Helper[] } {
+export function followLog(agent: Agent, logPath: string, maxBytes = MAX_BYTES): (alive: boolean) => { steps: Step[]; helpers: Helper[] } {
   const reader = agent.follow?.()
   let steps: Step[] = []
   let at = -1
@@ -34,7 +34,7 @@ export function followLog(agent: Agent, logPath: string): (alive: boolean) => { 
       const size = fstatSync(fd).size
       let cut = false
       // ponytail: a huge log starts at its last 32 MB; page backwards if anyone needs the beginning
-      if (at < 0 || size - at > MAX_BYTES) [at, cut] = [Math.max(0, size - MAX_BYTES), size > MAX_BYTES]
+      if (at < 0 || size - at > maxBytes) [at, cut] = [Math.max(0, size - maxBytes), size > maxBytes]
       const buffer = Buffer.alloc(size - at)
       const got = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, at))
       const end = got.lastIndexOf(10) + 1 // a line still being written waits for the next call
