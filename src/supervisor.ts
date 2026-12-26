@@ -906,8 +906,12 @@ const release = (server: net.Server) => new Promise<void>((done) => server.close
 export function supervisorAlive(home: string): Promise<boolean> {
   return new Promise((done) => {
     const socket = net.connect(pipeName(home))
-    socket.once('connect', () => { socket.destroy(); done(true) })
-    socket.once('error', () => done(false))
+    const answer = (alive: boolean) => { clearTimeout(timer); socket.destroy(); done(alive) }
+    // A busy supervisor leaves a connect queued until it is free; only one that exists can do that.
+    // With none, the error comes at once, and setImmediate lets an error already waiting win.
+    const timer = setTimeout(() => setImmediate(answer, true), 500)
+    socket.once('connect', () => answer(true))
+    socket.once('error', () => answer(false))
   })
 }
 

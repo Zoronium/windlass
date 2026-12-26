@@ -1,8 +1,8 @@
 import { createInterface } from 'node:readline'
 import { Worker } from 'node:worker_threads'
 import { clean, redact } from './safety.ts'
-import { fit, latestAction } from './watch.ts'
-import type { View } from './watch.ts'
+import { fit } from './watch.ts'
+import type { Log, View } from './watch.ts'
 
 const URI = 'ui://windlass/footer'
 type Tree = { type: 'col'; props: { gap: number }; children: { type: 'text'; props: { maxLines: number }; children: string[] }[] }
@@ -11,6 +11,17 @@ const line = (text: string) => ({
   type: 'text' as const, props: { maxLines: 1 },
   children: [safe(text).slice(0, 500)],
 })
+
+// Codex starts this with a short environment, so redact() does not know the secrets a worker has.
+// Nothing a worker wrote is shown, only which of these its last action was.
+const PHRASES: [RegExp, string][] = [
+  [/^(edited|wrote) /, 'editing files'], [/^read /, 'reading files'], [/^searched for /, 'searching'],
+  [/^asked a helper/, 'asking a helper'], [/^reported /, 'reporting'], [/^used /, 'using a tool'], [/(^|\n)\$ /, 'running a command'],
+]
+function doing(log: Log | undefined): string {
+  const last = log?.steps.findLast((s) => s.kind === 'says' || s.kind === 'does')
+  return last?.kind === 'does' ? PHRASES.find(([start]) => start.test(last.text))?.[1] ?? 'using a tool' : ''
+}
 
 /** The client clips each line to its actual terminal width. */
 export function renderFooter(view: View | null, state: any = {}): Tree {
@@ -32,39 +43,56 @@ export function renderFooter(view: View | null, state: any = {}): Tree {
     shown.length > 2 && `+${shown.length - 2} more`, native]
   const children = [line(head.filter(Boolean).join(' · '))]
   for (const row of shown.slice(0, 2)) {
-    const latest = latestAction(view.logs.get(row.id)?.steps ?? [])
-    children.push(line(`${fit(safe(row.title), 70)} · ${fit(safe(row.note), 70)}${latest ? ` · ${fit(safe(latest), 120)}` : ''}`))
+    const phrase = row.group === 'active' ? doing(view.logs.get(row.id)) : ''
+    // why it is here comes first: a narrow window clips the end
+    children.push(line([fit(safe(row.note), 70), fit(safe(row.title), 70), phrase].filter(Boolean).join(' · ')))
   }
   return { type: 'col', props: { gap: 0 }, children }
 }
 
-/** A separate thread lets a timeout interrupt even a synchronous SQLite or log read. */
-export function footerReader(makeWorker = () => new Worker(new URL('./cli.ts', import.meta.url), { workerData: { footer: true } }), timeout = 1500) {
+/**
+ * A separate thread lets a timeout interrupt even a synchronous SQLite or log read.
+ * The first read of a thread also loads windlass, which alone can take seconds on a busy machine, so the
+ * timeout is not much under Codex's 5. For `hold` after reads start failing, the last good view is given.
+ */
+export function footerReader(makeWorker = () => new Worker(new URL('./cli.ts', import.meta.url), { workerData: { footer: true } }), timeout = 3500, hold = 30_000) {
   let worker: Worker | null = null
+  let good: { view: View | null } | null = null
+  let failing: number | null = null
+  const fresh = async (): Promise<View | null> => {
+    worker ??= makeWorker()
+    const current = worker
+    return new Promise((resolve, reject) => {
+      const finish = (error: boolean, view?: View | null) => {
+        clearTimeout(timer)
+        current.off('message', message)
+        current.off('error', fail)
+        current.off('exit', fail)
+        if (error) {
+          worker = null
+          void current.terminate()
+          reject(new Error('footer read failed'))
+        } else resolve(view ?? null)
+      }
+      const message = (result: { view?: View | null; error?: boolean }) => finish(!!result.error, result.view)
+      const fail = () => finish(true)
+      const timer = setTimeout(fail, timeout)
+      current.once('message', message)
+      current.once('error', fail)
+      current.once('exit', fail)
+      current.postMessage(null)
+    })
+  }
   return {
     async read(): Promise<View | null> {
-      worker ??= makeWorker()
-      const current = worker
-      return new Promise((resolve, reject) => {
-        const finish = (error: boolean, view?: View | null) => {
-          clearTimeout(timer)
-          current.off('message', message)
-          current.off('error', fail)
-          current.off('exit', fail)
-          if (error) {
-            worker = null
-            void current.terminate()
-            reject(new Error('footer read failed'))
-          } else resolve(view ?? null)
-        }
-        const message = (result: { view?: View | null; error?: boolean }) => finish(!!result.error, result.view)
-        const fail = () => finish(true)
-        const timer = setTimeout(fail, timeout)
-        current.once('message', message)
-        current.once('error', fail)
-        current.once('exit', fail)
-        current.postMessage(null)
-      })
+      try {
+        good = { view: await fresh() }
+        failing = null
+      } catch (e) {
+        failing ??= Date.now()
+        if (!good || Date.now() - failing >= hold) throw e
+      }
+      return good.view
     },
     close() { if (worker) void worker.terminate() },
   }
